@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>Chm Store · 本地包商店</title>
+<style>
+:root {
+  --font-sans: "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --sat: env(safe-area-inset-top, 14px);
+  --sab: env(safe-area-inset-bottom, 16px);
+  --ambient-light-field:
+    radial-gradient(58% 64% at 18% 20%, rgba(56, 152, 255, 0.30) 0%, transparent 62%),
+    radial-gradient(54% 58% at 84% 22%, rgba(255, 166, 108, 0.26) 0%, transparent 60%),
+    radial-gradient(58% 60% at 52% 86%, rgba(36, 200, 150, 0.28) 0%, transparent 64%),
+    radial-gradient(46% 52% at 88% 82%, rgba(138, 122, 248, 0.16) 0%, transparent 58%),
+    #DCE7F5;
+  --ink-primary: #0B1320;
+  --ink-secondary: #475569;
+  --ink-muted: #64748B;
+  --glass-neutral-bg: linear-gradient(154deg, rgba(255,255,255,0.68) 0%, rgba(240,248,255,0.32) 52%, rgba(255,255,255,0.56) 100%);
+  --glass-rim: rgba(255, 255, 255, 0.94);
+  --glass-bevel: inset 0 1.6px 0 rgba(255, 255, 255, 0.98), inset 1.4px 0 0 rgba(255, 255, 255, 0.85);
+  --glass-caustic-blue: 0 20px 44px -14px rgba(14, 165, 233, 0.24), 0 6px 16px rgba(10, 28, 64, 0.08);
+  --glass-caustic-emerald: 0 22px 48px -14px rgba(16, 185, 129, 0.26), 0 6px 16px rgba(10, 28, 64, 0.08);
+  --glass-caustic-amber: 0 22px 48px -14px rgba(245, 158, 11, 0.24), 0 6px 16px rgba(10, 28, 64, 0.08);
+  --glass-hero-emerald: radial-gradient(85% 90% at 24% 24%, rgba(52, 211, 153, 0.24) 0%, transparent 72%), var(--glass-neutral-bg);
+  --glass-hero-amber: radial-gradient(85% 90% at 78% 24%, rgba(251, 146, 60, 0.22) 0%, transparent 72%), var(--glass-neutral-bg);
+  --r-outer: 28px;
+  --pad-card: 10px;
+  --r-inner: calc(var(--r-outer) - var(--pad-card));
+  --surface-sheet: rgba(244, 249, 255, 0.92);
+  --surface-input: rgba(255, 255, 255, 0.72);
+  --border-subtle: rgba(15, 23, 42, 0.10);
+  --accent: #0F766E;
+  --accent-strong: #065F46;
+  --danger: #B91C1C;
+  --warn: #B45309;
+}
+[data-theme="dark"] {
+  --ambient-light-field:
+    radial-gradient(56% 62% at 20% 22%, rgba(14, 165, 233, 0.16) 0%, transparent 64%),
+    radial-gradient(52% 58% at 82% 76%, rgba(16, 185, 129, 0.13) 0%, transparent 64%),
+    #0A0D12;
+  --ink-primary: #F8FAFC;
+  --ink-secondary: #94A3B8;
+  --ink-muted: #64748B;
+  --glass-neutral-bg: linear-gradient(154deg, rgba(255,255,255,0.09) 0%, rgba(20,26,38,0.62) 52%, rgba(255,255,255,0.05) 100%);
+  --glass-rim: rgba(255, 255, 255, 0.18);
+  --glass-bevel: inset 0 1.4px 0 rgba(255, 255, 255, 0.28), inset 1px 0 0 rgba(255, 255, 255, 0.16);
+  --glass-caustic-blue: 0 24px 56px -14px rgba(0, 0, 0, 0.65), 0 10px 26px -8px rgba(14, 165, 233, 0.22);
+  --glass-caustic-emerald: 0 24px 56px -14px rgba(0, 0, 0, 0.65), 0 10px 26px -8px rgba(16, 185, 129, 0.24);
+  --glass-caustic-amber: 0 24px 56px -14px rgba(0, 0, 0, 0.65), 0 10px 26px -8px rgba(245, 158, 11, 0.22);
+  --surface-sheet: rgba(16, 20, 29, 0.94);
+  --surface-input: rgba(255, 255, 255, 0.06);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --accent: #5EEAD4;
+  --accent-strong: #99F6E4;
+  --danger: #FCA5A5;
+  --warn: #FCD34D;
+}
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+html { height: 100%; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+body {
+  min-height: 100dvh;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: none;
+  color: var(--ink-primary);
+  background: var(--ambient-light-field);
+  transition: background 300ms ease, color 300ms ease;
+}
+button, a, nav, header, [role="button"], [role="tab"] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+input, textarea, select {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  background: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+  outline: none;
+}
+input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.12); }
+.scroll-contain { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.tap-target { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.pressable { transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease, box-shadow 180ms ease; }
+.pressable:active { transform: scale(0.96); opacity: 0.88; }
+.selectable-body { -webkit-user-select: text; user-select: text; }
+
+/* 1 秒棱镜聚光开屏 */
+.launch-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(42% 48% at 50% 50%, rgba(255,255,255,0.72), transparent 68%),
+    radial-gradient(58% 64% at 24% 28%, rgba(56, 152, 255, 0.30), transparent 62%),
+    radial-gradient(54% 58% at 80% 74%, rgba(16, 185, 129, 0.24), transparent 64%),
+    #DCE7F5;
+  transition: opacity 360ms ease, visibility 360ms ease;
+}
+.launch-splash.is-gone { opacity: 0; visibility: hidden; pointer-events: none; }
+.splash-prism {
+  width: 148px;
+  height: 148px;
+  border-radius: 38px;
+  background: conic-gradient(from 140deg, rgba(255,255,255,0.92), rgba(56,152,255,0.34), rgba(255,255,255,0.86), rgba(16,185,129,0.30), rgba(255,255,255,0.92));
+  box-shadow: inset 0 2px 0 rgba(255,255,255,0.95), 0 26px 60px -16px rgba(16,185,129,0.34);
+  animation: prismTurn 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  position: relative;
+}
+.splash-prism::after {
+  content: "";
+  position: absolute;
+  inset: 22px;
+  border-radius: 22px;
+  border: 1.5px solid rgba(255,255,255,0.72);
+  background: linear-gradient(154deg, rgba(255,255,255,0.34), rgba(255,255,255,0.06));
+  backdrop-filter: blur(18px);
+}
+.splash-brand { position: absolute; margin-top: 200px; font-size: 15px; letter-spacing: 0.26em; color: #1E293B; font-weight: 600; }
+@keyframes prismTurn { from { transform: scale(0.72) rotate(-14deg); opacity: 0; filter: blur(8px); } to { transform: scale(1) rotate(0); opacity: 1; filter: blur(0); } }
+
+/* 桌面 Mica 工作台 */
+.desktop-workbench { height: 100dvh; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0; overflow: hidden; }
+.sidebar {
+  height: 100dvh;
+  padding: calc(24px + var(--sat)) 16px calc(20px + var(--sab));
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.54), rgba(240,248,255,0.22));
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border-right: 1px solid rgba(255,255,255,0.62);
+  box-shadow: inset -1px 0 0 rgba(255,255,255,0.5);
+  z-index: 2;
+}
+[data-theme="dark"] .sidebar { background: linear-gradient(180deg, rgba(255,255,255,0.08), rgba(15,20,30,0.34)); border-right-color: rgba(255,255,255,0.10); box-shadow: inset -1px 0 0 rgba(255,255,255,0.08); }
+.brand { display: flex; align-items: center; gap: 12px; padding: 6px 8px 18px; }
+.brand-mark { width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center; background: linear-gradient(154deg, rgba(255,255,255,0.82), rgba(255,255,255,0.28)); border: 1px solid rgba(255,255,255,0.9); box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.98), 0 10px 22px -10px rgba(14,165,233,0.34); }
+[data-theme="dark"] .brand-mark { background: linear-gradient(154deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04)); border-color: rgba(255,255,255,0.18); box-shadow: inset 0 1.4px 0 rgba(255,255,255,0.28), 0 10px 22px -10px rgba(0,0,0,0.6); }
+.brand-name { font-size: 17px; font-weight: 700; letter-spacing: 0.01em; }
+.brand-sub { font-size: 11px; color: var(--ink-muted); margin-top: 2px; letter-spacing: 0.08em; }
+.nav-section-label { padding: 0 10px 8px; font-size: 11px; letter-spacing: 0.14em; color: var(--ink-muted); }
+.nav-list { display: flex; flex-direction: column; gap: 6px; }
+.nav-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+.nav-item.active { color: var(--ink-primary); background: linear-gradient(154deg, rgba(255,255,255,0.74), rgba(255,255,255,0.28)); box-shadow: inset 0 1.2px 0 rgba(255,255,255,0.95), 0 10px 24px -16px rgba(16,185,129,0.42); }
+[data-theme="dark"] .nav-item.active { background: linear-gradient(154deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04)); box-shadow: inset 0 1.2px 0 rgba(255,255,255,0.24), 0 10px 24px -16px rgba(0,0,0,0.6); }
+.nav-item:hover { color: var(--ink-primary); }
+.nav-item svg { width: 18px; height: 18px; flex: 0 0 18px; }
+.sidebar-foot { margin-top: auto; padding: 14px 10px 0; border-top: 1px solid rgba(15,23,42,0.08); font-size: 12px; color: var(--ink-muted); line-height: 1.7; }
+[data-theme="dark"] .sidebar-foot { border-top-color: rgba(255,255,255,0.10); }
+.workspace { min-width: 0; height: 100dvh; display: flex; flex-direction: column; }
+.topbar {
+  min-height: 72px;
+  padding: calc(14px + var(--sat)) 32px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid rgba(255,255,255,0.44);
+  background: linear-gradient(180deg, rgba(255,255,255,0.36), rgba(255,255,255,0.08));
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+}
+[data-theme="dark"] .topbar { border-bottom-color: rgba(255,255,255,0.10); background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02)); }
+.topbar-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.topbar-title h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-sub { color: var(--ink-muted); font-size: 12px; margin-top: 2px; }
+.topbar-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.status-pill { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 999px; font-size: 12px; color: var(--ink-secondary); background: rgba(255,255,255,0.42); border: 1px solid rgba(255,255,255,0.66); box-shadow: inset 0 1.2px 0 rgba(255,255,255,0.86); }
+[data-theme="dark"] .status-pill { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.14); box-shadow: inset 0 1.2px 0 rgba(255,255,255,0.18); }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: #10B981; box-shadow: 0 0 0 4px rgba(16,185,129,0.14); }
+.status-dot.error { background: #EF4444; box-shadow: 0 0 0 4px rgba(239,68,68,0.14); }
+.icon-btn { border: 1px solid rgba(255,255,255,0.66); background: rgba(255,255,255,0.36); color: var(--ink-primary); border-radius: 14px; padding: 0 12px; height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 13px; cursor: pointer; box-shadow: inset 0 1.2px 0 rgba(255,255,255,0.82); }
+[data-theme="dark"] .icon-btn { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.14); box-shadow: inset 0 1.2px 0 rgba(255,255,255,0.18); }
+.icon-btn svg { width: 16px; height: 16px; }
+.main-scroll { flex: 1; overflow-y: auto; padding: 26px 32px calc(40px + var(--sab)); overscroll-behavior: contain; }
+.content-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.eyebrow { font-size: 11px; letter-spacing: 0.18em; color: var(--ink-muted); margin-bottom: 6px; }
+.content-head h2 { font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; }
+.content-head p { color: var(--ink-secondary); font-size: 13px; margin-top: 7px; }
+.store-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.85fr); gap: 20px; align-items: start; }
+.column-left, .column-right { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.prism-glass-card {
+  border-radius: var(--r-outer);
+  padding: var(--pad-card);
+  background: var(--glass-neutral-bg);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  border: 1.4px solid var(--glass-rim);
+  box-shadow: var(--glass-bevel), var(--glass-caustic-blue);
+  position: relative;
+}
+.prism-glass-inner { border-radius: var(--r-inner); }
+@supports (corner-shape: squircle) { .prism-glass-card, .prism-glass-inner { corner-shape: squircle; } }
+.hero-card { box-shadow: var(--glass-bevel), var(--glass-caustic-amber); background: var(--glass-hero-amber); }
+.hero-emerald { background: var(--glass-hero-emerald); box-shadow: var(--glass-bevel), var(--glass-caustic-emerald); }
+.card-inner { padding: 20px; }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.card-title { font-size: 15px; font-weight: 650; letter-spacing: 0.01em; }
+.card-kicker { font-size: 11px; color: var(--ink-muted); letter-spacing: 0.12em; margin-bottom: 4px; }
+.card-note { font-size: 12px; color: var(--ink-muted); line-height: 1.6; }
+.field-label { display: block; font-size: 12px; color: var(--ink-secondary); margin: 0 0 7px 2px; }
+.field { width: 100%; border-radius: 16px; padding: 12px 14px; font-size: 16px; background: var(--surface-input); border: 1px solid var(--border-subtle); box-shadow: inset 0 1px 0 rgba(255,255,255,0.55); }
+[data-theme="dark"] .field { box-shadow: inset 0 1px 0 rgba(255,255,255,0.10); }
+.field-row { display: grid; grid-template-columns: 1fr; gap: 14px; margin-bottom: 16px; }
+.field-with-button { display: flex; align-items: center; gap: 8px; }
+.field-with-button .field { flex: 1; min-width: 0; }
+.field-help { font-size: 11px; color: var(--ink-muted); margin: 6px 2px 0; line-height: 1.5; }
+.action-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.btn-primary { border: 0; border-radius: 16px; padding: 13px 18px; min-height: 46px; color: #052E2B; background: linear-gradient(154deg, #99F6E4, #34D399); font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: inset 0 1.4px 0 rgba(255,255,255,0.82), 0 14px 28px -14px rgba(16,185,129,0.6); display: inline-flex; align-items: center; gap: 8px; }
+.btn-primary:disabled { opacity: 0.58; cursor: wait; }
+.btn-secondary { border: 1px solid var(--border-subtle); border-radius: 16px; padding: 12px 16px; min-height: 46px; color: var(--ink-primary); background: rgba(255,255,255,0.38); font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+[data-theme="dark"] .btn-secondary { background: rgba(255,255,255,0.06); }
+.btn-secondary:disabled { opacity: 0.58; cursor: wait; }
+.btn-secondary svg, .btn-primary svg { width: 16px; height: 16px; }
+.result-banner { display: flex; align-items: flex-start; gap: 10px; padding: 13px 14px; border-radius: 16px; background: rgba(15,23,42,0.045); border: 1px solid var(--border-subtle); margin-bottom: 14px; min-height: 48px; }
+[data-theme="dark"] .result-banner { background: rgba(255,255,255,0.045); }
+.result-banner.ok { background: rgba(16,185,129,0.10); border-color: rgba(16,185,129,0.24); }
+.result-banner.error { background: rgba(239,68,68,0.09); border-color: rgba(239,68,68,0.22); }
+.result-text { font-size: 13px; line-height: 1.55; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.pkg-list { display: flex; flex-direction: column; gap: 10px; }
+.pkg-card { border-radius: 22px; padding: 8px; cursor: pointer; background: rgba(255,255,255,0.34); border: 1px solid rgba(255,255,255,0.62); box-shadow: inset 0 1px 0 rgba(255,255,255,0.72), 0 12px 26px -20px rgba(14,165,233,0.34); }
+[data-theme="dark"] .pkg-card { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.10); box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 12px 26px -20px rgba(0,0,0,0.6); }
+.pkg-card:hover { border-color: rgba(16,185,129,0.38); }
+.pkg-inner { padding: 14px 15px; border-radius: 14px; }
+.pkg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.pkg-name { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.pkg-import { font-size: 11px; color: var(--ink-muted); margin-top: 3px; }
+.pkg-desc { font-size: 12px; line-height: 1.6; color: var(--ink-secondary); margin: 9px 0 8px; }
+.pkg-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 11px; color: var(--ink-muted); margin-bottom: 10px; }
+.pkg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-mini { border: 1px solid var(--border-subtle); border-radius: 12px; padding: 8px 12px; min-height: 40px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--ink-primary); background: rgba(255,255,255,0.42); display: inline-flex; align-items: center; gap: 6px; }
+[data-theme="dark"] .btn-mini { background: rgba(255,255,255,0.06); }
+.btn-mini.primary { border: 0; color: #052E2B; background: linear-gradient(154deg, #99F6E4, #34D399); box-shadow: inset 0 1.2px 0 rgba(255,255,255,0.8), 0 10px 20px -12px rgba(16,185,129,0.55); }
+.btn-mini.danger { color: var(--danger); }
+.btn-mini:disabled { opacity: 0.55; cursor: wait; }
+.badge { display: inline-flex; align-items: center; padding: 5px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.badge.installed { color: var(--accent-strong); background: rgba(16,185,129,0.13); border: 1px solid rgba(16,185,129,0.25); }
+.badge.update { color: var(--warn); background: rgba(245,158,11,0.13); border: 1px solid rgba(245,158,11,0.25); }
+.badge.free { color: var(--ink-muted); background: rgba(15,23,42,0.05); border: 1px solid var(--border-subtle); }
+[data-theme="dark"] .badge.free { background: rgba(255,255,255,0.05); }
+.empty-state { border: 1px dashed var(--border-subtle); border-radius: 16px; padding: 22px 14px; text-align: center; color: var(--ink-muted); font-size: 13px; line-height: 1.7; }
+.status-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.status-hero-value { font-size: 34px; line-height: 1.05; letter-spacing: -0.04em; font-weight: 750; margin: 4px 0 6px; }
+.status-hero-sub { font-size: 12px; color: var(--ink-secondary); line-height: 1.55; }
+.status-stats { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.status-number { font-size: 22px; font-weight: 750; letter-spacing: -0.02em; }
+.status-number-label { font-size: 10px; color: var(--ink-muted); letter-spacing: 0.08em; }
+.wave-cup { position: relative; width: 76px; height: 92px; border-radius: 18px 18px 24px 24px; overflow: hidden; border: 1.4px solid rgba(255,255,255,0.72); background: rgba(255,255,255,0.22); box-shadow: inset 0 1.4px 0 rgba(255,255,255,0.85); flex: 0 0 76px; }
+[data-theme="dark"] .wave-cup { border-color: rgba(255,255,255,0.18); background: rgba(255,255,255,0.05); box-shadow: inset 0 1.2px 0 rgba(255,255,255,0.2); }
+.wave-cup svg { position: absolute; left: -10%; bottom: 0; width: 120%; height: 100%; }
+.wave-cup .wave-back { animation: waveShift 4.8s ease-in-out infinite alternate; }
+.wave-cup .wave-front { animation: waveShift 3.6s ease-in-out infinite alternate-reverse; }
+.wave-cup .meniscus { fill: rgba(16,185,129,0.34); }
+@keyframes waveShift { from { transform: translateX(-8px); } to { transform: translateX(8px); } }
+.done-stamp { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 10px; font-size: 11px; color: var(--accent-strong); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.24); opacity: 0; transform: translateY(4px) scale(0.96); transition: opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.done-stamp.show { opacity: 1; transform: translateY(0) scale(1); }
+.sparkle { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: #6EE7B7; pointer-events: none; animation: sparkleBurst 720ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes sparkleBurst { 0% { opacity: 1; transform: translate(0,0) scale(0.4); } 100% { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(1.2); } }
+.log-list { display: flex; flex-direction: column; gap: 9px; max-height: 210px; overflow-y: auto; padding-right: 2px; overscroll-behavior: contain; }
+.log-row { display: grid; grid-template-columns: 46px 1fr; gap: 9px; align-items: start; font-size: 12px; line-height: 1.5; color: var(--ink-secondary); }
+.log-time { color: var(--ink-muted); font-size: 11px; padding-top: 1px; }
+.log-msg { overflow-wrap: anywhere; }
+.log-row.error .log-msg { color: var(--danger); }
+.log-row.ok .log-msg { color: var(--accent-strong); }
+.facts-list { display: flex; flex-direction: column; gap: 11px; }
+.fact-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; font-size: 12px; line-height: 1.55; }
+.fact-row span:first-child { color: var(--ink-muted); flex: 0 0 auto; }
+.fact-row span:last-child { color: var(--ink-secondary); text-align: right; overflow-wrap: anywhere; }
+.footer-note { margin-top: 18px; color: var(--ink-muted); font-size: 11px; text-align: right; letter-spacing: 0.02em; }
+.help-panel { display: none; }
+.help-panel.show { display: block; }
+.workbench-panel.hidden { display: none; }
+.help-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.help-step { padding: 18px; border-radius: 18px; background: rgba(255,255,255,0.30); border: 1px solid rgba(255,255,255,0.52); }
+[data-theme="dark"] .help-step { background: rgba(255,255,255,0.04); border-color: rgba(255,255,255,0.10); }
+.help-step-index { font-size: 11px; letter-spacing: 0.14em; color: var(--ink-muted); margin-bottom: 8px; }
+.help-step h3 { font-size: 14px; margin-bottom: 8px; }
+.help-step p { font-size: 12px; line-height: 1.7; color: var(--ink-secondary); }
+
+/* 0.20s 原位缩放 + 零重影详情 */
+.detailShell {
+  position: fixed;
+  top: 24px;
+  left: 24px;
+  width: min(620px, calc(100vw - 48px));
+  z-index: 70;
+  visibility: hidden;
+  transform-origin: top left;
+  transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 210ms ease, opacity 180ms ease;
+  will-change: transform;
+  border-radius: 28px;
+  padding: 10px;
+  background: var(--glass-neutral-bg);
+  backdrop-filter: blur(30px) saturate(190%);
+  -webkit-backdrop-filter: blur(30px) saturate(190%);
+  border: 1.4px solid var(--glass-rim);
+  box-shadow: var(--glass-bevel), 0 30px 70px -18px rgba(15,23,42,0.38);
+}
+.detailShell.is-open { visibility: visible; }
+.detail-inner-content { border-radius: 18px; padding: 22px; background: var(--surface-sheet); opacity: 0; transform: translateY(6px); transition: opacity 110ms ease-out 95ms, transform 140ms cubic-bezier(0.22, 1, 0.36, 1) 95ms; }
+.detailShell.is-open .detail-inner-content { opacity: 1; transform: translateY(0); }
+.detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+.detail-title { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.detail-kicker { font-size: 11px; color: var(--ink-muted); letter-spacing: 0.12em; margin-bottom: 4px; }
+.detail-close { border: 1px solid var(--border-subtle); border-radius: 12px; width: 40px; height: 40px; display: grid; place-items: center; background: rgba(255,255,255,0.32); color: var(--ink-primary); cursor: pointer; flex: 0 0 40px; }
+[data-theme="dark"] .detail-close { background: rgba(255,255,255,0.06); }
+.detail-close svg { width: 16px; height: 16px; }
+.detail-body { display: grid; gap: 10px; }
+.detail-line { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; line-height: 1.55; padding: 9px 0; border-bottom: 1px solid var(--border-subtle); }
+.detail-line:last-child { border-bottom: 0; }
+.detail-line span:first-child { color: var(--ink-muted); }
+.detail-line span:last-child { color: var(--ink-primary); text-align: right; overflow-wrap: anywhere; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.flight-drop { position: fixed; z-index: 80; width: 16px; height: 16px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle at 34% 28%, rgba(255,255,255,0.95), rgba(52,211,153,0.86) 46%, rgba(16,185,129,0.44) 72%, transparent 76%); box-shadow: 0 0 18px rgba(16,185,129,0.54); will-change: transform; }
+.toast { position: fixed; left: 50%; bottom: calc(24px + var(--sab)); transform: translate(-50%, 16px); opacity: 0; pointer-events: none; z-index: 90; padding: 11px 16px; border-radius: 16px; font-size: 13px; color: var(--ink-primary); background: var(--surface-sheet); border: 1px solid var(--glass-rim); box-shadow: var(--glass-bevel), 0 18px 42px -18px rgba(16,185,129,0.5); backdrop-filter: blur(20px); transition: opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (max-width: 1120px) {
+  .desktop-workbench { grid-template-columns: 190px minmax(0, 1fr); }
+  .main-scroll { padding: 22px 22px calc(34px + var(--sab)); }
+  .topbar { padding-left: 22px; padding-right: 22px; }
+  .store-grid { grid-template-columns: 1fr; }
+  .column-right { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .column-right .prism-glass-card:first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 820px) {
+  .desktop-workbench { grid-template-columns: 1fr; }
+  .sidebar { display: none; }
+  .topbar { padding-left: 16px; padding-right: 16px; }
+  .main-scroll { padding: 20px 16px calc(30px + var(--sab)); }
+  .column-right { grid-template-columns: 1fr; }
+  .help-grid { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<div class="launch-splash" id="launchSplash" aria-hidden="true">
+  <div class="splash-prism"></div>
+  <div class="splash-brand">CHM STORE</div>
+</div>
+
+<div class="desktop-workbench" id="app">
+  <aside class="sidebar" aria-label="主导航">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#0F766E" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M4 7.5 12 12l8-4.5"/><path d="M12 12v9"/><path d="M8.5 5.2 16.5 9.8"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">Chm Store</div>
+        <div class="brand-sub">LOCAL PACKAGE STORE</div>
+      </div>
+    </div>
+    <div>
+      <div class="nav-section-label">浏览</div>
+      <nav class="nav-list">
+        <button class="nav-item active tap-target" type="button" data-view="store">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M4 7.5 12 12l8-4.5"/></svg>
+          包商店
+        </button>
+        <button class="nav-item tap-target" type="button" data-view="installed">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"/><path d="M8.5 9h7M8.5 13h7M8.5 17h4"/></svg>
+          已安装
+        </button>
+        <button class="nav-item tap-target" type="button" data-view="help">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 4.3 1.8c-.9.7-1.9 1.2-1.9 2.5"/><path d="M12 17.2h.01"/></svg>
+          使用说明
+        </button>
+      </nav>
+    </div>
+    <div class="sidebar-foot">
+      本地优先<br />
+      包只从你指定的仓库读取
+      <div style="margin-top: 10px; color: var(--ink-secondary);">v<span id="appVersion">0.1.0</span></div>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div class="topbar-title">
+        <div>
+          <h1 id="pageTitle">包商店</h1>
+          <div class="topbar-sub" id="pageSub">浏览、搜索、安装、更新与卸载 .chm 包</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="status-pill" id="servicePill"><span class="status-dot" id="serviceDot"></span><span id="serviceText">连接本地服务</span></div>
+        <button class="icon-btn pressable tap-target" id="themeBtn" type="button" aria-label="切换暗夜模式">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>
+          <span id="themeLabel">暗夜</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-scroll scroll-contain">
+      <section class="workbench-panel" id="storePanel">
+        <div class="content-head">
+          <div>
+            <div class="eyebrow">LOCAL PACKAGE STORE</div>
+            <h2 id="headline">把好用的包，装进你的工作台。</h2>
+            <p id="subline">读取本地仓库里的 .chm，安装到 Chronospp 的包目录。</p>
+          </div>
+        </div>
+
+        <div class="store-grid">
+          <div class="column-left">
+            <article class="prism-glass-card hero-card">
+              <div class="prism-glass-inner card-inner">
+                <div class="card-head">
+                  <div>
+                    <div class="card-kicker">STEP 01</div>
+                    <div class="card-title">选择仓库与搜索</div>
+                  </div>
+                  <div class="card-note">支持 index.json 或直接扫描 .chm</div>
+                </div>
+                <div class="field-row">
+                  <div>
+                    <label class="field-label" for="repoInput">仓库目录</label>
+                    <div class="field-with-button">
+                      <input class="field selectable-body" id="repoInput" type="text" spellcheck="false" autocomplete="off" placeholder="例如 repo 或 C:\path\to\repo" />
+                      <button class="btn-secondary pressable tap-target" id="openRepoBtn" type="button">打开仓库</button>
+                    </div>
+                    <div class="field-help">chm-studio 的 /api/index 生成的 index.json，或只放 .chm 的目录。</div>
+                  </div>
+                  <div>
+                    <label class="field-label" for="searchInput">搜索包</label>
+                    <input class="field selectable-body" id="searchInput" type="text" spellcheck="false" autocomplete="off" placeholder="按包名、导入名、描述或作者搜索" />
+                    <div class="field-help">输入时自动过滤；清空后显示全部包。</div>
+                  </div>
+                </div>
+                <div class="action-row">
+                  <button class="btn-primary pressable tap-target" id="refreshBtn" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+                    刷新包列表
+                  </button>
+                  <button class="btn-secondary pressable tap-target" id="updateAllBtn" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19h14"/></svg>
+                    更新全部
+                  </button>
+                </div>
+              </div>
+            </article>
+
+            <article class="prism-glass-card">
+              <div class="prism-glass-inner card-inner">
+                <div class="card-head">
+                  <div>
+                    <div class="card-kicker">PACKAGES</div>
+                    <div class="card-title" id="listTitle">仓库里的包</div>
+                  </div>
+                  <div class="card-note" id="listHint">等待加载</div>
+                </div>
+                <div class="result-banner" id="resultBanner">
+                  <svg class="result-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2"/></svg>
+                  <div class="result-text" id="resultText">还没有操作。选择仓库后点击“刷新包列表”，或直接搜索包。</div>
+                </div>
+                <div class="pkg-list" id="pkgList">
+                  <div class="empty-state">正在读取仓库…</div>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <aside class="column-right">
+            <article class="prism-glass-card hero-emerald" id="statusCard">
+              <div class="prism-glass-inner card-inner">
+                <div class="card-head">
+                  <div>
+                    <div class="card-kicker">STORE STATE</div>
+                    <div class="card-title" id="statusTitle">准备就绪</div>
+                  </div>
+                  <div class="wave-cup" aria-hidden="true">
+                    <svg viewBox="0 0 80 100" preserveAspectRatio="none">
+                      <path class="wave-back meniscus" d="M0 72 Q20 62 40 72 T80 72 V100 H0 Z"></path>
+                      <path class="wave-front meniscus" d="M0 78 Q20 68 40 78 T80 78 V100 H0 Z"></path>
+                    </svg>
+                  </div>
+                </div>
+                <div class="status-hero-top">
+                  <div>
+                    <div class="status-hero-value odometer" id="installedBig">0</div>
+                    <div class="status-hero-sub">个包已安装到本机</div>
+                  </div>
+                  <div class="status-stats">
+                    <div class="status-number" id="repoCount">0</div>
+                    <div class="status-number-label">仓库包数</div>
+                  </div>
+                </div>
+                <div class="status-hero-top" style="margin-top: 14px;">
+                  <div class="done-stamp" id="doneStamp">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
+                    <span id="doneStampText">完成于</span>
+                  </div>
+                  <div class="card-note" id="statusNote">本地运行</div>
+                </div>
+              </div>
+            </article>
+
+            <article class="prism-glass-card">
+              <div class="prism-glass-inner card-inner">
+                <div class="card-head">
+                  <div>
+                    <div class="card-kicker">ACTIVITY</div>
+                    <div class="card-title">操作记录</div>
+                  </div>
+                </div>
+                <div class="log-list scroll-contain" id="logList">
+                  <div class="log-row"><span class="log-time">--:--</span><span class="log-msg">等待第一次操作</span></div>
+                </div>
+              </div>
+            </article>
+
+            <article class="prism-glass-card">
+              <div class="prism-glass-inner card-inner">
+                <div class="card-head">
+                  <div>
+                    <div class="card-kicker">LOCAL FACTS</div>
+                    <div class="card-title">本机信息</div>
+                  </div>
+                </div>
+                <div class="facts-list">
+                  <div class="fact-row"><span>当前仓库</span><span id="repoFact">未读取</span></div>
+                  <div class="fact-row"><span>安装位置</span><span id="packagesFact">未读取</span></div>
+                  <div class="fact-row"><span>包格式</span><span>ZIP store · chm.json</span></div>
+                  <div class="fact-row"><span>可更新</span><span id="updateFact">0 个</span></div>
+                </div>
+              </div>
+            </article>
+          </aside>
+        </div>
+        <div class="footer-note">Chm Store · 由 Chronospp 构建的本地工具</div>
+      </section>
+
+      <section class="help-panel" id="helpPanel">
+        <div class="content-head">
+          <div>
+            <div class="eyebrow">GUIDE</div>
+            <h2>三步，管理你的本地包。</h2>
+            <p>Chm Store 只读取你指定的仓库目录，并把包装到本机 Chronospp 的包目录。</p>
+          </div>
+        </div>
+        <div class="help-grid">
+          <div class="help-step">
+            <div class="help-step-index">01 · REPO</div>
+            <h3>准备本地仓库</h3>
+            <p>用 chm-studio 的 /api/index 生成 index.json，或直接把 .chm 文件放进一个目录。在“仓库目录”里填入这个目录，再点击“刷新包列表”。</p>
+          </div>
+          <div class="help-step">
+            <div class="help-step-index">02 · INSTALL</div>
+            <h3>安装与依赖</h3>
+            <p>点“安装”后，chm-store 会校验包内路径、CRC32 和 chm.json，把文件解压到 ~/.chronos/packages/&lt;import&gt;，并按 requires 先安装仓库里的依赖；对象形式的版本约束（&gt;=、&lt;、^、~ 等）会一起校验，遇到已安装包冲突会拒绝升级。</p>
+          </div>
+          <div class="help-step">
+            <div class="help-step-index">03 · UPDATE</div>
+            <h3>更新与卸载</h3>
+            <p>仓库里出现更高版本时，包卡片会显示“可更新”。点“更新”替换安装目录；点“卸载”会删除对应目录并从 .chmm-registry.json 移除登记。</p>
+          </div>
+        </div>
+        <div class="footer-note">Chm Store · 由 Chronospp 构建的本地工具</div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="detailShell" id="detailShell" aria-hidden="true">
+  <div class="detail-inner-content">
+    <div class="detail-head">
+      <div>
+        <div class="detail-kicker">PACKAGE DETAIL</div>
+        <div class="detail-title" id="detailTitle">包</div>
+      </div>
+      <button class="detail-close pressable tap-target" id="detailClose" type="button" aria-label="关闭详情">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="detail-body" id="detailBody"></div>
+    <div class="detail-actions" id="detailActions"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const state = {
+  view: "store",
+  packages: [],
+  errors: [],
+  repo: "",
+  packagesDir: "",
+  detailSource: null,
+  detailPkg: null,
+  busy: false,
+  searchTimer: null
+};
+
+function esc(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function nowTime() {
+  const d = new Date();
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+function fmtBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return v + " B";
+  if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KB";
+  return (v / 1024 / 1024).toFixed(1) + " MB";
+}
+function log(message, kind = "") {
+  const list = $("logList");
+  const row = document.createElement("div");
+  row.className = "log-row " + kind;
+  const time = document.createElement("span");
+  time.className = "log-time";
+  time.textContent = nowTime();
+  const msg = document.createElement("span");
+  msg.className = "log-msg";
+  msg.textContent = message;
+  row.append(time, msg);
+  list.prepend(row);
+}
+function banner(kind, text) {
+  const el = $("resultBanner");
+  el.className = "result-banner " + (kind || "");
+  $("resultText").textContent = text;
+}
+function toast(text) {
+  const el = $("toast");
+  el.textContent = text;
+  el.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove("show"), 2200);
+}
+function setService(ok, text) {
+  $("serviceDot").className = "status-dot" + (ok ? "" : " error");
+  $("serviceText").textContent = text;
+}
+function markDone(text) {
+  $("doneStampText").textContent = "完成于 " + nowTime() + (text ? " · " + text : "");
+  const stamp = $("doneStamp");
+  stamp.classList.remove("show");
+  void stamp.offsetWidth;
+  stamp.classList.add("show");
+  const card = $("statusCard");
+  if (reducedMotion) return;
+  for (let i = 0; i < 7; i++) {
+    const dot = document.createElement("span");
+    dot.className = "sparkle";
+    const angle = (Math.PI * 2 * i) / 7;
+    const dist = 34 + (i % 2) * 16;
+    dot.style.setProperty("--sx", Math.cos(angle) * dist + "px");
+    dot.style.setProperty("--sy", Math.sin(angle) * dist + "px");
+    dot.style.left = (52 + Math.cos(angle) * 12) + "px";
+    dot.style.top = (62 + Math.sin(angle) * 12) + "px";
+    card.appendChild(dot);
+    setTimeout(() => dot.remove(), 760);
+  }
+}
+function launchDroplet(fromEl, toEl, done) {
+  if (reducedMotion || !fromEl || !toEl) {
+    if (done) done();
+    return;
+  }
+  const a = fromEl.getBoundingClientRect();
+  const b = toEl.getBoundingClientRect();
+  const sx = a.left + a.width / 2, sy = a.top + a.height / 2;
+  const ex = b.left + b.width / 2, ey = b.top + b.height / 2;
+  const dot = document.createElement("div");
+  dot.className = "flight-drop";
+  document.body.appendChild(dot);
+  const t0 = performance.now();
+  const dur = 420;
+  function tick(now) {
+    const t = Math.min(1, (now - t0) / dur);
+    const e = t * t * (3 - 2 * t);
+    const x = sx + (ex - sx) * e;
+    const y = sy + (ey - sy) * e - Math.sin(t * Math.PI) * 84;
+    const stretch = 1 + Math.sin(t * Math.PI) * 0.42;
+    dot.style.transform = `translate(${x - 8}px, ${y - 8}px) scaleX(${stretch}) scaleY(${1 / Math.sqrt(stretch)})`;
+    if (t < 1) requestAnimationFrame(tick);
+    else {
+      dot.remove();
+      if (done) done();
+    }
+  }
+  requestAnimationFrame(tick);
+}
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const data = await res.json();
+  if (!res.ok || data.ok === false) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+function repoQuery() {
+  const repo = $("repoInput").value.trim();
+  return repo ? "repo=" + encodeURIComponent(repo) : "";
+}
+async function loadHealth() {
+  try {
+    const data = await api("/api/health");
+    state.repo = data.repo;
+    state.packagesDir = data.packages_dir;
+    $("appVersion").textContent = data.version;
+    $("repoInput").value = data.repo;
+    $("repoFact").textContent = data.repo;
+    $("packagesFact").textContent = data.packages_dir;
+    setService(true, "本地服务已连接");
+  } catch (err) {
+    setService(false, "服务不可用");
+    banner("error", "无法连接本地服务：" + err.message);
+    log("健康检查失败：" + err.message, "error");
+  }
+}
+async function loadPackages(keepMessage) {
+  const q = $("searchInput").value.trim();
+  const url = "/api/packages";
+  $("listHint").textContent = "读取中…";
+  try {
+    const data = await api(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo: $("repoInput").value.trim(), q })
+    });
+    state.packages = data.packages || [];
+    state.errors = data.errors || [];
+    state.repo = data.repo;
+    $("repoFact").textContent = data.repo;
+    if (!keepMessage) {
+      if (state.errors.length) {
+        banner("error", "仓库里有 " + state.errors.length + " 个文件无法读取：" + state.errors[0]);
+      } else {
+        banner("ok", "已读取仓库：" + data.total + " 个包" + (q ? "（搜索：" + q + "）" : ""));
+      }
+    }
+    renderPackages();
+  } catch (err) {
+    state.packages = [];
+    state.errors = [];
+    renderPackages();
+    banner("error", "读取仓库失败：" + err.message);
+    log("读取仓库失败：" + err.message, "error");
+  }
+}
+function actionFor(p) {
+  if (p.installed && p.update_available) return { action: "update", label: "更新到 " + p.version, kind: "primary" };
+  if (p.installed) return { action: "uninstall", label: "卸载", kind: "danger" };
+  return { action: "install", label: "安装", kind: "primary" };
+}
+function packageButtons(p, small) {
+  const a = actionFor(p);
+  const cls = small ? "btn-mini" : "btn-mini";
+  return `<button class="${cls} ${a.kind} pressable tap-target" type="button" data-action="${a.action}" data-name="${esc(p.name)}">${esc(a.label)}</button>` +
+    (p.installed && p.update_available ? `<button class="${cls} danger pressable tap-target" type="button" data-action="uninstall" data-name="${esc(p.name)}">卸载</button>` : "");
+}
+function depItems(p) {
+  const reqs = Array.isArray(p.requirements) ? p.requirements : [];
+  if (reqs.length) {
+    return reqs.map((r) => r.name + (r.constraint && r.constraint !== "*" ? " (" + r.constraint + ")" : ""));
+  }
+  return Array.isArray(p.requires) ? p.requires.map((n) => String(n)) : [];
+}
+function renderPackages() {
+  const list = $("pkgList");
+  let items = state.packages.filter((p) => state.view !== "installed" || p.installed);
+  const installedCount = state.packages.filter((p) => p.installed).length;
+  const updates = state.packages.filter((p) => p.update_available).length;
+  $("installedBig").textContent = String(installedCount);
+  $("repoCount").textContent = String(state.packages.length);
+  $("updateFact").textContent = updates + " 个";
+  $("statusNote").textContent = state.busy ? "正在处理…" : "本地运行";
+  $("statusTitle").textContent = state.busy ? "处理中" : (updates ? "有可更新包" : "准备就绪");
+  $("listTitle").textContent = state.view === "installed" ? "已安装的包" : "仓库里的包";
+  $("listHint").textContent = items.length + " / " + state.packages.length + " 个包";
+  list.innerHTML = "";
+  if (!items.length) {
+    list.innerHTML = `<div class="empty-state">${state.view === "installed" ? "还没有安装任何包。<br />到“包商店”里挑一个吧。" : "没有找到匹配的包。<br />检查仓库目录，或换个搜索词。"}</div>`;
+    return;
+  }
+  for (const p of items) {
+    const card = document.createElement("article");
+    card.className = "pkg-card pressable";
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-label", "查看 " + p.name + " 详情");
+    const badge = p.installed && p.update_available
+      ? `<span class="badge update">可更新 ${esc(p.installed_version)} → ${esc(p.version)}</span>`
+      : (p.installed ? `<span class="badge installed">已安装 ${esc(p.installed_version)}</span>` : `<span class="badge free">未安装</span>`);
+    const depList = depItems(p);
+    const deps = depList.length ? "依赖：" + depList.join("、") : "无依赖";
+    card.innerHTML = `<div class="pkg-inner">
+      <div class="pkg-head">
+        <div>
+          <div class="pkg-name">${esc(p.name)}</div>
+          <div class="pkg-import">import ${esc(p.import)} · v${esc(p.version)}</div>
+        </div>
+        ${badge}
+      </div>
+      <div class="pkg-desc">${esc(p.description || "这个包还没有写描述。")}</div>
+      <div class="pkg-meta"><span>${esc(p.author || "未知作者")}</span><span>${fmtBytes(p.bytes)}</span><span>${esc(deps)}</span></div>
+      <div class="pkg-actions">${packageButtons(p, true)}</div>
+    </div>`;
+    card.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-action]");
+      if (btn) {
+        ev.stopPropagation();
+        runAction(btn.dataset.action, p, btn);
+        return;
+      }
+      openDetail(card, p);
+    });
+    card.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        openDetail(card, p);
+      }
+    });
+    list.appendChild(card);
+  }
+}
+function renderDetail(pkg) {
+  $("detailTitle").textContent = pkg.name;
+  const lines = [
+    ["包名", pkg.name],
+    ["导入名", "import " + pkg.import],
+    ["仓库版本", "v" + pkg.version],
+    ["安装状态", pkg.installed ? "已安装 v" + pkg.installed_version : "未安装"],
+    ["可更新", pkg.update_available ? "是（" + pkg.installed_version + " → " + pkg.version + "）" : "否"],
+    ["描述", pkg.description || "（无）"],
+    ["作者", pkg.author || "（无）"],
+    ["依赖", depItems(pkg).length ? depItems(pkg).join("、") : "无"],
+    ["归档文件", pkg.file || "（无）"],
+    ["大小", fmtBytes(pkg.bytes)],
+    ["SHA-256", pkg.sha256 || "（无）"]
+  ];
+  $("detailBody").innerHTML = lines.map(([k, v]) => `<div class="detail-line"><span>${esc(k)}</span><span class="selectable-body">${esc(v)}</span></div>`).join("");
+  $("detailActions").innerHTML = packageButtons(pkg, false);
+}
+function openDetail(card, pkg) {
+  const shell = $("detailShell");
+  const from = card.getBoundingClientRect();
+  const to = shell.getBoundingClientRect();
+  const dx = from.left - to.left, dy = from.top - to.top;
+  const sx = from.width / Math.max(1, to.width), sy = from.height / Math.max(1, to.height);
+  renderDetail(pkg);
+  state.detailSource = card;
+  state.detailPkg = pkg;
+  shell.style.transition = "none";
+  shell.style.transform = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+  shell.style.opacity = "0";
+  shell.style.visibility = "visible";
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      shell.style.transition = "";
+      shell.style.transform = "translate(0, 0) scale(1, 1)";
+      shell.style.opacity = "1";
+      shell.classList.add("is-open");
+      shell.setAttribute("aria-hidden", "false");
+    });
+  });
+}
+function closeDetail() {
+  const shell = $("detailShell");
+  const source = state.detailSource;
+  if (source && source.isConnected) {
+    const from = source.getBoundingClientRect();
+    const to = shell.getBoundingClientRect();
+    const dx = from.left - to.left, dy = from.top - to.top;
+    const sx = from.width / Math.max(1, to.width), sy = from.height / Math.max(1, to.height);
+    shell.style.transform = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+    shell.style.opacity = "0";
+  }
+  shell.classList.remove("is-open");
+  shell.setAttribute("aria-hidden", "true");
+  setTimeout(() => {
+    if (!shell.classList.contains("is-open")) shell.style.visibility = "hidden";
+  }, reducedMotion ? 0 : 210);
+  state.detailSource = null;
+  state.detailPkg = null;
+}
+async function runAction(action, pkg, button) {
+  if (state.busy) return;
+  state.busy = true;
+  if (button) button.disabled = true;
+  const labels = { install: "安装", update: "更新", uninstall: "卸载" };
+  $("statusTitle").textContent = "处理中";
+  $("statusNote").textContent = "正在" + labels[action] + " " + pkg.name + "…";
+  try {
+    const payload = { name: pkg.name, repo: $("repoInput").value.trim() };
+    const data = await api("/api/" + action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    let message = "";
+    if (action === "install") {
+      message = "已安装 " + data.installed.name + " v" + data.installed.version + " → " + data.installed.path;
+    } else if (action === "update") {
+      message = "已更新 " + pkg.name + "：v" + pkg.installed_version + " → v" + pkg.version;
+    } else {
+      message = "已卸载 " + data.removed.name + "（" + data.removed.import + "）";
+    }
+    banner("ok", message);
+    log(message, "ok");
+    toast(message);
+    launchDroplet(button, $("statusCard"));
+    markDone(pkg.name);
+    state.busy = false;
+    await loadPackages(true);
+    if (state.detailPkg && state.detailPkg.name === pkg.name) {
+      const fresh = state.packages.find((p) => p.name === pkg.name);
+      if (fresh) {
+        state.detailPkg = fresh;
+        renderDetail(fresh);
+      }
+    }
+  } catch (err) {
+    banner("error", labels[action] + "失败：" + err.message);
+    log(labels[action] + "失败：" + err.message, "error");
+    toast(labels[action] + "失败：" + err.message);
+    state.busy = false;
+  } finally {
+    state.busy = false;
+    if (button) button.disabled = false;
+    $("statusNote").textContent = "本地运行";
+  }
+}
+async function updateAll() {
+  if (state.busy) return;
+  state.busy = true;
+  $("updateAllBtn").disabled = true;
+  $("statusTitle").textContent = "检查更新";
+  $("statusNote").textContent = "正在更新全部已安装包…";
+  try {
+    const data = await api("/api/update", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo: $("repoInput").value.trim() })
+    });
+    let message = "更新完成：" + data.updated.length + " 个更新， " + data.skipped.length + " 个跳过";
+    if (data.errors.length) message += "，" + data.errors.length + " 个失败";
+    banner(data.errors.length ? "error" : "ok", message);
+    log(message, data.errors.length ? "error" : "ok");
+    toast(message);
+    if (data.updated.length) markDone("全部更新");
+    state.busy = false;
+    await loadPackages(true);
+  } catch (err) {
+    banner("error", "更新失败：" + err.message);
+    log("更新失败：" + err.message, "error");
+    toast("更新失败：" + err.message);
+    state.busy = false;
+  } finally {
+    state.busy = false;
+    $("updateAllBtn").disabled = false;
+    $("statusNote").textContent = "本地运行";
+  }
+}
+function initTheme() {
+  const saved = localStorage.getItem("chm-store-theme");
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = saved ? saved === "dark" : prefersDark;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("themeLabel").textContent = dark ? "日光" : "暗夜";
+  $("themeBtn").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("chm-store-theme", next);
+    $("themeLabel").textContent = next === "dark" ? "日光" : "暗夜";
+  });
+}
+function initNav() {
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const view = btn.dataset.view;
+      document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b === btn));
+      $("storePanel").classList.toggle("hidden", view === "help");
+      $("helpPanel").classList.toggle("show", view === "help");
+      if (view !== "help") {
+        state.view = view;
+        $("pageTitle").textContent = view === "installed" ? "已安装" : "包商店";
+        $("pageSub").textContent = view === "installed" ? "本机已经装好的包" : "浏览、搜索、安装、更新与卸载 .chm 包";
+        $("headline").textContent = view === "installed" ? "本机已经装好的包。" : "把好用的包，装进你的工作台。";
+        $("subline").textContent = view === "installed" ? "查看版本与可更新状态，卸载不再需要的包。" : "读取本地仓库里的 .chm，安装到 Chronospp 的包目录。";
+        renderPackages();
+      } else {
+        $("pageTitle").textContent = "使用说明";
+        $("pageSub").textContent = "本地仓库、安装与更新";
+      }
+    });
+  });
+}
+function initSplash() {
+  const splash = $("launchSplash");
+  const delay = reducedMotion ? 120 : 860;
+  setTimeout(() => splash.classList.add("is-gone"), delay);
+}
+function init() {
+  initTheme();
+  initNav();
+  initSplash();
+  $("refreshBtn").addEventListener("click", () => loadPackages());
+  $("openRepoBtn").addEventListener("click", () => loadPackages());
+  $("updateAllBtn").addEventListener("click", updateAll);
+  $("detailClose").addEventListener("click", closeDetail);
+  $("detailActions").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-action]");
+    if (!btn || !state.detailPkg) return;
+    ev.stopPropagation();
+    runAction(btn.dataset.action, state.detailPkg, btn);
+  });
+  $("searchInput").addEventListener("input", () => {
+    clearTimeout(state.searchTimer);
+    state.searchTimer = setTimeout(() => loadPackages(true), 180);
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && $("detailShell").classList.contains("is-open")) closeDetail();
+  });
+  loadHealth().then(() => loadPackages());
+}
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.2.0
+
+- 新增依赖版本约束求值：`requires` 支持包名数组（通配 `*`）和 `{包名: 约束}` 对象；移植 chmm 的 `versionSatisfies` 规则（`*`、精确版本、`!=`、`>=`、`<=`、`>`、`<`、`=`、`^`、`~`、空格与、`||` 或），版本比较支持 `v` 前缀与 `-`/`+` 后缀截断。
+- 安装/更新依赖时校验父包约束：已安装版本满足约束时跳过或按需升级；仓库版本不满足时报 `依赖版本不满足`（包含已安装版本信息）。
+- 新增已安装包冲突检测：目标版本会破坏其它已安装包的 `chm.json` 约束时拒绝安装/升级并报 `依赖冲突`；`/api/update` 更新全部时把失败记入 `errors`，其它包继续。
+- `/api/packages` 新增 `requirements: [{name, constraint}]`（保留 `requires` 包名数组兼容旧 UI/调用）；UI 卡片与详情展示带约束的依赖；新增 `POST /api/constraints/check` 约束检查 API。
+- 版本号提升到 0.2.0；新增约束矩阵、真实约束安装、依赖版本不满足、已安装包冲突阻止升级、本地文件约束校验等 smoke 覆盖。
+- 文档：README 功能/API/测试/边界、ROADMAP、CHANGELOG 同步；UI 通过 App Craft Pro 体检 100/100。
+
+## 0.1.0
+
+- 首个里程碑：本地 Web 包商店。
+- 新增 `GET /api/health`、`GET/POST /api/packages`、`GET /api/installed`、`POST /api/install`、`POST /api/update`、`POST /api/uninstall`。
+- 仓库读取支持 chm-studio 生成的 `index.json`，没有索引时直接扫描 `.chm`；无法读取的包收集到 `errors`。
+- 安装支持 ZIP store 读取、路径安全校验、CRC32 校验、`chm.json` 与入口校验、索引 `sha256` 校验、暂存目录替换与失败清理。
+- 支持 `requires` 依赖递归安装、循环依赖检测、已安装依赖版本不旧于仓库时跳过。
+- 支持按点分版本号比较的单个/全部更新，以及按包名/导入名卸载；登记文件兼容 chmm 的 `.chmm-registry.json`。
+- 新增 App Craft Pro V3.0 UI（日光/暗夜、液态玻璃、0.20s 原位缩放详情、飞珠、星花完成礼、棱镜开屏）；体检 100/100。
+- 新增 `tests/smoke.mjs`：CBE 与解释器两种模式均通过（真实 ZIP `.chm`、依赖、搜索、更新、卸载、本地文件安装、错误路径）。

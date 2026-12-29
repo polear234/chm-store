@@ -1,0 +1,1620 @@
+// chm-store —— Chronospp 的本地 .chm 包商店（浏览 / 搜索 / 安装 / 更新 / 卸载）
+//
+// 运行：
+//   chpp run chm-store.chpp
+//   chpp cbe chm-store.chpp -o chm-store.exe
+//   打开 http://localhost:8790
+//
+// 环境变量：
+//   CHM_STORE_PORT        监听端口，默认 8790
+//   CHM_STORE_UI          UI 目录，默认 ui
+//   CHM_STORE_REPO        仓库目录，默认 repo（也支持请求里的 repo 参数）
+//   CHMM_PACKAGES_DIR     安装目录，默认 ~/.chronos/packages
+
+import "server"
+import "json"
+import "fs"
+import "os"
+import "crypto"
+
+const APP_VERSION = "0.2.0"
+const DEFAULT_PORT = 8790
+const MAX_ARCHIVE_BYTES = 67108864
+
+// ── 通用工具 ──────────────────────────────────────────────
+
+fn envText(name, fallback) {
+    make v = os.getenv(name)
+    if len(v) == 0 {
+        return fallback
+    }
+    return v
+}
+
+fn homeDir() {
+    make h = os.getenv("HOME")
+    if len(h) > 0 {
+        return h
+    }
+    h = os.getenv("USERPROFILE")
+    if len(h) > 0 {
+        return h
+    }
+    return "."
+}
+
+fn packagesDir() {
+    make envDir = os.getenv("CHMM_PACKAGES_DIR")
+    if len(envDir) > 0 {
+        return envDir
+    }
+    return fs.join(homeDir(), ".chronos", "packages")
+}
+
+fn defaultRepoDir() {
+    return envText("CHM_STORE_REPO", "repo")
+}
+
+fn apiOk(data) {
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "application/json; charset=utf-8"},
+        "body": json.stringify(data)
+    }
+}
+
+fn apiErr(status, message) {
+    return {
+        "status": status,
+        "headers": {"Content-Type": "application/json; charset=utf-8"},
+        "body": json.stringify({"ok": false, "error": message})
+    }
+}
+
+fn parseBody(ctx) {
+    make b = ctx["body"]
+    if b == nil || len(str(b)) == 0 {
+        return nil
+    }
+    try {
+        return json.parse(str(b))
+    } catch (e) {
+        return nil
+    }
+}
+
+fn textField(obj, key) {
+    make v = obj[key]
+    if v == nil {
+        return ""
+    }
+    return str(v)
+}
+
+// ── 字节与 ZIP（store 模式）读取 ─────────────────────────────
+
+fn appendBytes(dst, src) {
+    for b in src {
+        dst.push(b)
+    }
+}
+
+fn sliceBytes(bytes, start, end) {
+    make out = []
+    make i = start
+    while i < end {
+        out.push(bytes[i])
+        i = i + 1
+    }
+    return out
+}
+
+fn hexDigit(ch) {
+    make digits = "0123456789abcdef"
+    return digits.indexOf(ch.lower())
+}
+
+fn stringToBytes(s) {
+    make hex = crypto.hexEncode(s)
+    make out = []
+    make i = 0
+    while i < len(hex) {
+        make hi = hexDigit(hex[i])
+        make lo = hexDigit(hex[i + 1])
+        out.push(hi * 16 + lo)
+        i = i + 2
+    }
+    return out
+}
+
+fn bytesToString(bytes) {
+    make digits = "0123456789abcdef"
+    make hex = ""
+    for b in bytes {
+        make n = b % 256
+        if n < 0 {
+            n = n + 256
+        }
+        hex = hex + digits[floor(n / 16)] + digits[n % 16]
+    }
+    return crypto.hexDecode(hex)
+}
+
+fn u16(bytes, off) {
+    return bytes[off] + bytes[off + 1] * 256
+}
+
+fn u32(bytes, off) {
+    return bytes[off] + bytes[off + 1] * 256 + bytes[off + 2] * 65536 + bytes[off + 3] * 16777216
+}
+
+fn xor32(a, b) {
+    make x = a
+    make y = b
+    make out = 0
+    make bit = 1
+    make i = 0
+    while i < 32 {
+        if x % 2 != y % 2 {
+            out = out + bit
+        }
+        x = floor(x / 2)
+        y = floor(y / 2)
+        bit = bit * 2
+        i = i + 1
+    }
+    return out
+}
+
+fn crc32(bytes) {
+    make crc = 4294967295
+    for b in bytes {
+        crc = xor32(crc, b % 256)
+        make i = 0
+        while i < 8 {
+            if crc % 2 == 1 {
+                crc = xor32(floor(crc / 2), 3988292384)
+            } else {
+                crc = floor(crc / 2)
+            }
+            i = i + 1
+        }
+    }
+    return xor32(crc, 4294967295)
+}
+
+fn findEocd(bytes) {
+    make i = len(bytes) - 22
+    while i >= 0 {
+        if bytes[i] == 80 && bytes[i + 1] == 75 && bytes[i + 2] == 5 && bytes[i + 3] == 6 {
+            return i
+        }
+        i = i - 1
+    }
+    return -1
+}
+
+// ── 清单校验 ──────────────────────────────────────────────
+
+fn validName(s) {
+    if type(s) != "STRING" || len(s) == 0 {
+        return false
+    }
+    make first = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+    make rest = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+    if !first.contains(s[0]) {
+        return false
+    }
+    for ch in s {
+        if !rest.contains(ch) {
+            return false
+        }
+    }
+    return true
+}
+
+fn validRelPath(rel) {
+    if type(rel) != "STRING" || len(rel) == 0 {
+        return false
+    }
+    if rel.contains("..") || rel.contains("\\") {
+        return false
+    }
+    if rel[0] == "/" {
+        return false
+    }
+    for part in rel.split("/") {
+        if len(part) == 0 || part == "." {
+            return false
+        }
+    }
+    return true
+}
+
+fn stringList(value, field) {
+    if value == nil {
+        return []
+    }
+    if type(value) == "STRING" {
+        if len(str(value)) == 0 {
+            return []
+        }
+        return [str(value)]
+    }
+    if type(value) == "ARRAY" {
+        make out = []
+        for item in value {
+            if type(item) != "STRING" || len(str(item)) == 0 {
+                throw "chm.json " + field + " contains an empty or non-string path"
+            }
+            out.push(str(item))
+        }
+        return out
+    }
+    throw "chm.json " + field + " must be a string or an array of strings"
+}
+
+fn versionString(value) {
+    if value == nil {
+        return ""
+    }
+    if type(value) == "STRING" {
+        return str(value)
+    }
+    if type(value) == "ARRAY" {
+        if len(value) == 0 {
+            throw "chm.json version array must not be empty"
+        }
+        make out = ""
+        make i = 0
+        while i < len(value) {
+            make n = value[i]
+            if type(n) != "INTEGER" || n < 0 {
+                throw "chm.json version array must contain non-negative integers"
+            }
+            if i > 0 {
+                out = out + "."
+            }
+            out = out + str(n)
+            i = i + 1
+        }
+        return out
+    }
+    throw "chm.json version must be a string or an array of integers"
+}
+
+fn requirementsOf(mf) {
+    make reqList = []
+    make req = mf["requires"]
+    if req != nil {
+        if type(req) == "ARRAY" {
+            for dep in req {
+                if type(dep) != "STRING" || len(str(dep)) == 0 {
+                    throw "chm.json requires contains an invalid package name"
+                }
+                reqList.push({"name": str(dep), "constraint": "*"})
+            }
+        } else if type(req) == "HASH" {
+            for dep in keys(req) {
+                make c = req[dep]
+                if type(c) != "STRING" {
+                    throw "chm.json requires constraint for " + str(dep) + " must be a string"
+                }
+                make cs = str(c).trim()
+                if len(cs) == 0 {
+                    cs = "*"
+                }
+                reqList.push({"name": str(dep), "constraint": cs})
+            }
+        } else {
+            throw "chm.json requires must be an array of package names or an object of version constraints"
+        }
+    }
+    for item in reqList {
+        if !validName(str(item["name"])) {
+            throw "chm.json requires contains an invalid package name: " + str(item["name"])
+        }
+    }
+    return reqList
+}
+
+fn namesOfRequirements(reqs) {
+    make out = []
+    for item in reqs {
+        out.push(str(item["name"]))
+    }
+    return out
+}
+
+fn requiresOf(mf) {
+    return namesOfRequirements(requirementsOf(mf))
+}
+
+fn readManifest(dir) {
+    make p = fs.join(dir, "chm.json")
+    if !fs.exists(p) {
+        throw "chm.json 不存在: " + p
+    }
+    make raw = fs.read(p)
+    if len(raw) == 0 {
+        throw "chm.json 为空"
+    }
+    return json.parse(raw)
+}
+
+fn walkFiles(root, rel, out, skipAbs) {
+    make full = root
+    if len(rel) > 0 {
+        full = fs.join(root, rel)
+    }
+    make names = fs.list(full)
+    for name in names {
+        make childRel = name
+        if len(rel) > 0 {
+            childRel = rel + "/" + name
+        }
+        make childFull = fs.join(root, childRel)
+        if fs.isDir(childFull) {
+            if name != ".git" {
+                walkFiles(root, childRel, out, skipAbs)
+            }
+        } else {
+            if fs.abs(childFull) != skipAbs {
+                out.push(childRel)
+            }
+        }
+    }
+}
+
+fn validateDir(dir) {
+    make errors = []
+    if type(dir) != "STRING" || len(str(dir)) == 0 {
+        return {"ok": false, "errors": ["目录不能为空"]}
+    }
+    dir = str(dir)
+    if !fs.exists(dir) || !fs.isDir(dir) {
+        return {"ok": false, "errors": ["目录不存在或不是文件夹: " + dir]}
+    }
+    make mf = nil
+    try {
+        mf = readManifest(dir)
+    } catch (e) {
+        return {"ok": false, "errors": [str(e)]}
+    }
+    if type(mf) != "HASH" {
+        return {"ok": false, "errors": ["chm.json 必须是 JSON 对象"]}
+    }
+
+    make name = textField(mf, "name")
+    if len(name) == 0 {
+        errors.push("chm.json is missing name")
+    } else if !validName(name) {
+        errors.push("invalid chm.json name: " + name)
+    }
+
+    make imp = textField(mf, "import")
+    if len(imp) == 0 {
+        errors.push("chm.json is missing import (module import name)")
+    } else if !validName(imp) {
+        errors.push("invalid chm.json import: " + imp)
+    }
+
+    make version = ""
+    try {
+        version = versionString(mf["version"])
+    } catch (e) {
+        errors.push(str(e))
+    }
+    if len(version) == 0 {
+        version = "0.0.0"
+    }
+
+    make mains = []
+    try {
+        mains = stringList(mf["main"], "main")
+    } catch (e) {
+        errors.push(str(e))
+    }
+    if len(mains) == 0 {
+        for cand in ["index.chpp", "index.chr", "index.px"] {
+            if fs.exists(fs.join(dir, cand)) && !fs.isDir(fs.join(dir, cand)) {
+                mains = [cand]
+                break
+            }
+        }
+    }
+    if len(mains) == 0 {
+        errors.push("chm.json has no main and the package has no index.chpp/index.chr/index.px")
+    }
+    for rel in mains {
+        if !validRelPath(rel) {
+            errors.push("invalid chm.json main path: " + rel)
+        } else {
+            make full = fs.join(dir, rel)
+            if !fs.exists(full) || fs.isDir(full) {
+                errors.push("main file specified by chm.json does not exist: " + rel)
+            }
+        }
+    }
+
+    make reqList = []
+    make reqDetails = []
+    try {
+        reqDetails = requirementsOf(mf)
+        reqList = namesOfRequirements(reqDetails)
+    } catch (e) {
+        errors.push(str(e))
+    }
+
+    make descs = []
+    try {
+        descs = stringList(mf["descriptions"], "descriptions")
+    } catch (e) {
+        errors.push(str(e))
+    }
+    for rel in descs {
+        if !validRelPath(rel) {
+            errors.push("invalid chm.json descriptions path: " + rel)
+        } else {
+            make full = fs.join(dir, rel)
+            if !fs.exists(full) || fs.isDir(full) {
+                errors.push("chm.json descriptions file does not exist: " + rel)
+            }
+        }
+    }
+
+    make files = []
+    try {
+        walkFiles(dir, "", files, "")
+    } catch (e) {
+        errors.push("扫描目录失败: " + str(e))
+    }
+
+    if len(errors) > 0 {
+        return {"ok": false, "errors": errors}
+    }
+    return {
+        "ok": true,
+        "manifest": {
+            "name": name,
+            "import": imp,
+            "version": version,
+            "description": textField(mf, "description"),
+            "author": textField(mf, "author"),
+            "main": mains,
+            "requires": reqList,
+            "requirements": reqDetails,
+            "descriptions": descs
+        },
+        "files": files
+    }
+}
+
+// ── 读取 .chm 归档 ─────────────────────────────────────────
+
+fn readArchive(path) {
+    if type(path) != "STRING" || len(str(path)) == 0 {
+        throw "包路径不能为空"
+    }
+    if !fs.exists(path) {
+        throw "包文件不存在: " + str(path)
+    }
+    make bytes = os.readBinary(path)
+    if len(bytes) == 0 {
+        throw "包文件为空: " + str(path)
+    }
+    if len(bytes) > MAX_ARCHIVE_BYTES {
+        throw "包文件超过 64 MB 上限: " + str(path)
+    }
+    make eocd = findEocd(bytes)
+    if eocd < 0 {
+        throw "不是有效的 ZIP/.chm 文件（找不到中央目录结束标记）"
+    }
+    if eocd + 22 > len(bytes) {
+        throw "ZIP 中央目录结束标记损坏"
+    }
+    make total = u16(bytes, eocd + 10)
+    make cdOffset = u32(bytes, eocd + 16)
+    if cdOffset > len(bytes) {
+        throw "ZIP 中央目录偏移越界"
+    }
+    make p = cdOffset
+    make entries = []
+    make i = 0
+    while i < total {
+        if p + 46 > len(bytes) || u32(bytes, p) != 33639248 {
+            throw "ZIP 中央目录损坏"
+        }
+        make flags = u16(bytes, p + 8)
+        make method = u16(bytes, p + 10)
+        make crc = u32(bytes, p + 16)
+        make csize = u32(bytes, p + 20)
+        make usize = u32(bytes, p + 24)
+        make nameLen = u16(bytes, p + 28)
+        make extraLen = u16(bytes, p + 30)
+        make commentLen = u16(bytes, p + 32)
+        make localOff = u32(bytes, p + 42)
+        if p + 46 + nameLen + extraLen + commentLen > len(bytes) {
+            throw "ZIP 中央目录条目越界"
+        }
+        make name = bytesToString(sliceBytes(bytes, p + 46, p + 46 + nameLen))
+        make isDirEntry = false
+        if len(name) > 0 {
+            make last = name[len(name) - 1]
+            if last == "/" {
+                isDirEntry = true
+            }
+        }
+        if !isDirEntry && !validRelPath(name) {
+            throw "包内包含不安全路径: " + name
+        }
+        entries.push({
+            "name": name,
+            "method": method,
+            "crc32": crc,
+            "compressed": csize,
+            "size": usize,
+            "local": localOff
+        })
+        p = p + 46 + nameLen + extraLen + commentLen
+        i = i + 1
+    }
+    return {
+        "bytes": bytes,
+        "entries": entries,
+        "sha256": crypto.sha256(fs.read(path)),
+        "bytesLen": len(bytes)
+    }
+}
+
+fn entryData(bytes, e) {
+    make name = str(e["name"])
+    if e["method"] != 0 {
+        throw "暂不支持压缩的 .chm 条目（需要 store 模式）: " + name
+    }
+    if e["compressed"] != e["size"] {
+        throw "ZIP 条目压缩大小与原始大小不一致: " + name
+    }
+    make local = e["local"]
+    if local + 30 > len(bytes) || u32(bytes, local) != 67324752 {
+        throw "ZIP 本地文件头损坏: " + name
+    }
+    make lnameLen = u16(bytes, local + 26)
+    make lextraLen = u16(bytes, local + 28)
+    make start = local + 30 + lnameLen + lextraLen
+    make end = start + e["size"]
+    if end > len(bytes) {
+        throw "ZIP 条目数据越界: " + name
+    }
+    make data = sliceBytes(bytes, start, end)
+    if crc32(data) != e["crc32"] {
+        throw "CRC32 校验失败: " + name
+    }
+    return data
+}
+
+fn readArchiveWithManifest(path) {
+    make arc = readArchive(path)
+    make mf = nil
+    for e in arc["entries"] {
+        if e["name"] == "chm.json" {
+            if e["method"] != 0 {
+                throw "chm.json 必须使用 store 模式（未压缩）"
+            }
+            mf = json.parse(bytesToString(entryData(arc["bytes"], e)))
+        }
+    }
+    if mf == nil {
+        throw "不是有效的 .chm 包：缺少 chm.json"
+    }
+    if type(mf) != "HASH" {
+        throw "chm.json 必须是 JSON 对象"
+    }
+    return {"archive": arc, "manifest": mf}
+}
+
+fn archiveManifestOnly(path) {
+    make loaded = readArchiveWithManifest(path)
+    return loaded["manifest"]
+}
+
+fn metaFromManifest(mf, arc, file) {
+    make nm = textField(mf, "name")
+    make im = textField(mf, "import")
+    if len(nm) == 0 || !validName(nm) {
+        throw "chm.json name 缺失或不合法"
+    }
+    if len(im) == 0 || !validName(im) {
+        throw "chm.json import 缺失或不合法"
+    }
+    make ver = ""
+    try {
+        ver = versionString(mf["version"])
+    } catch (e) {
+        throw str(e)
+    }
+    if len(ver) == 0 {
+        ver = "0.0.0"
+    }
+    make mains = []
+    try {
+        mains = stringList(mf["main"], "main")
+    } catch (e) {
+        throw str(e)
+    }
+    make reqDetails = requirementsOf(mf)
+    make reqList = namesOfRequirements(reqDetails)
+    make descs = []
+    try {
+        descs = stringList(mf["descriptions"], "descriptions")
+    } catch (e) {
+        throw str(e)
+    }
+    return {
+        "name": nm,
+        "import": im,
+        "version": ver,
+        "description": textField(mf, "description"),
+        "author": textField(mf, "author"),
+        "main": mains,
+        "requires": reqList,
+        "requirements": reqDetails,
+        "descriptions": descs,
+        "file": str(file),
+        "bytes": len(arc["bytes"]),
+        "sha256": arc["sha256"]
+    }
+}
+
+// ── 安装登记（与 chmm 的 .chmm-registry.json 兼容） ──────────
+
+fn registryPath(dir) {
+    return fs.join(dir, ".chmm-registry.json")
+}
+
+fn loadRegistry(dir) {
+    make reg = json.parse("{\"packages\":{}}")
+    make p = registryPath(dir)
+    if fs.exists(p) {
+        make raw = fs.read(p)
+        if len(raw) > 0 {
+            make parsed = json.parse(raw)
+            if type(parsed) == "HASH" {
+                if type(parsed["packages"]) == "HASH" {
+                    reg = parsed
+                }
+            }
+        }
+    }
+    if type(reg["packages"]) != "HASH" {
+        reg["packages"] = json.parse("{}")
+    }
+    // 兼容旧版 chpp/chmm 直接放进 packages 目录、但没有登记项的包
+    if fs.exists(dir) && fs.isDir(dir) {
+        for name in fs.list(dir) {
+            if name[0] == "." {
+                continue
+            }
+            make full = fs.join(dir, name)
+            if !fs.isDir(full) {
+                continue
+            }
+            make mfp = fs.join(full, "chm.json")
+            if !fs.exists(mfp) {
+                continue
+            }
+            try {
+                make mf = json.parse(fs.read(mfp))
+                if type(mf) == "HASH" {
+                    make nm = textField(mf, "name")
+                    if len(nm) == 0 {
+                        nm = name
+                    }
+                    if reg["packages"][nm] == nil {
+                        make im = textField(mf, "import")
+                        if len(im) == 0 {
+                            im = name
+                        }
+                        make ver = ""
+                        try {
+                            ver = versionString(mf["version"])
+                        } catch (e) {
+                            ver = "0.0.0"
+                        }
+                        reg["packages"][nm] = {
+                            "name": nm,
+                            "import": im,
+                            "version": ver,
+                            "source": "",
+                            "source_type": "installed"
+                        }
+                    }
+                }
+            } catch (e) {
+                // 损坏的旧包不影响其它已安装包
+            }
+        }
+    }
+    return reg
+}
+
+fn saveRegistry(dir, reg) {
+    fs.mkdir(dir)
+    fs.write(registryPath(dir), json.pretty(reg) + "\n")
+}
+
+fn findByImport(reg, imp) {
+    for name in keys(reg["packages"]) {
+        make entry = reg["packages"][name]
+        if entry != nil && str(entry["import"]) == str(imp) {
+            return entry
+        }
+    }
+    return nil
+}
+
+fn installedVersion(dir, name) {
+    make reg = loadRegistry(dir)
+    make entry = reg["packages"][name]
+    if entry == nil {
+        return ""
+    }
+    return str(entry["version"])
+}
+
+// ── 版本比较与仓库读取 ─────────────────────────────────────
+
+fn versionParts(s) {
+    make out = []
+    make v = str(s).trim()
+    if len(v) > 0 && v[0] == "v" {
+        v = v[1:]
+    }
+    make cut = len(v)
+    make i = 0
+    while i < len(v) {
+        if cut == len(v) && (v[i] == "-" || v[i] == "+") {
+            cut = i
+        }
+        i = i + 1
+    }
+    v = v[:cut]
+    for part in v.split(".") {
+        make n = 0
+        make j = 0
+        while j < len(part) {
+            make d = "0123456789".indexOf(part[j])
+            if d < 0 {
+                j = len(part)
+            } else {
+                n = n * 10 + d
+                j = j + 1
+            }
+        }
+        out.push(n)
+    }
+    return out
+}
+
+fn compareVersions(a, b) {
+    make pa = versionParts(a)
+    make pb = versionParts(b)
+    make n = len(pa)
+    if len(pb) > n {
+        n = len(pb)
+    }
+    make i = 0
+    while i < n {
+        make x = 0
+        make y = 0
+        if i < len(pa) {
+            x = pa[i]
+        }
+        if i < len(pb) {
+            y = pb[i]
+        }
+        if x < y {
+            return -1
+        }
+        if x > y {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+fn splitFields(s) {
+    make out = []
+    make cur = ""
+    for ch in str(s) {
+        if ch == " " || ch == "\t" || ch == "\r" || ch == "\n" {
+            if len(cur) > 0 {
+                out.push(cur)
+                cur = ""
+            }
+        } else {
+            cur = cur + ch
+        }
+    }
+    if len(cur) > 0 {
+        out.push(cur)
+    }
+    return out
+}
+
+// 与 chmm 的 versionSatisfies 对齐：* / 精确版本 / != >= <= > < = / ^ / ~，
+// 空格分隔为「与」，|| 分隔为「或」。
+fn versionSatisfies(version, constraint) {
+    make c = str(constraint).trim()
+    if len(c) == 0 || c == "*" {
+        return true
+    }
+    if c.contains("||") {
+        for branch in c.split("||") {
+            if versionSatisfies(version, branch) {
+                return true
+            }
+        }
+        return false
+    }
+    make fields = splitFields(c)
+    if len(fields) > 1 {
+        for field in fields {
+            if !versionSatisfies(version, field) {
+                return false
+            }
+        }
+        return true
+    }
+    if !(c.contains("<") || c.contains(">") || c.contains("=") || c.contains("^") || c.contains("~")) {
+        return str(version) == c
+    }
+    make op = ""
+    make rest = c
+    for prefix in ["!=", ">=", "<=", "^", "~", ">", "<", "="] {
+        if op == "" && c.indexOf(prefix) == 0 {
+            op = prefix
+            rest = c[len(prefix):].trim()
+        }
+    }
+    make cmp = compareVersions(version, rest)
+    if op == "!=" {
+        return cmp != 0
+    }
+    if op == ">=" {
+        return cmp >= 0
+    }
+    if op == "<=" {
+        return cmp <= 0
+    }
+    if op == ">" {
+        return cmp > 0
+    }
+    if op == "<" {
+        return cmp < 0
+    }
+    if op == "^" {
+        if cmp < 0 {
+            return false
+        }
+        make vMajor = str(version).split(".")[0]
+        make cMajor = rest.split(".")[0]
+        return vMajor == cMajor
+    }
+    if op == "~" {
+        if cmp < 0 {
+            return false
+        }
+        make vParts = str(version).split(".")
+        make cParts = rest.split(".")
+        if len(vParts) < 2 || len(cParts) < 2 {
+            return true
+        }
+        return vParts[0] == cParts[0] && vParts[1] == cParts[1]
+    }
+    return cmp == 0
+}
+
+fn isChmName(name) {
+    if type(name) != "STRING" || len(name) < 4 {
+        return false
+    }
+    make tail = ""
+    make i = len(name) - 4
+    while i < len(name) {
+        tail = tail + name[i]
+        i = i + 1
+    }
+    return tail.lower() == ".chm"
+}
+
+fn normalizeIndexPackage(item, repoDir) {
+    if type(item) != "HASH" {
+        return nil
+    }
+    make nm = textField(item, "name")
+    make im = textField(item, "import")
+    make file = textField(item, "file")
+    if !validName(nm) || !validName(im) || len(file) == 0 {
+        return nil
+    }
+    if !validRelPath(file) || file.contains("/") {
+        return nil
+    }
+    make full = fs.join(repoDir, file)
+    if !fs.exists(full) || fs.isDir(full) {
+        return nil
+    }
+    make reqDetails = []
+    try {
+        reqDetails = requirementsOf(item)
+    } catch (e) {
+        reqDetails = []
+    }
+    make reqList = namesOfRequirements(reqDetails)
+    return {
+        "name": nm,
+        "import": im,
+        "version": textField(item, "version"),
+        "description": textField(item, "description"),
+        "author": textField(item, "author"),
+        "main": item["main"],
+        "requires": reqList,
+        "requirements": reqDetails,
+        "descriptions": item["descriptions"],
+        "file": file,
+        "bytes": item["bytes"],
+        "sha256": textField(item, "sha256")
+    }
+}
+
+fn loadRepo(repoDir) {
+    if type(repoDir) != "STRING" || len(str(repoDir)) == 0 {
+        throw "仓库目录不能为空"
+    }
+    repoDir = str(repoDir)
+    if !fs.exists(repoDir) || !fs.isDir(repoDir) {
+        throw "仓库目录不存在或不是文件夹: " + repoDir
+    }
+    make idxPath = fs.join(repoDir, "index.json")
+    if fs.exists(idxPath) && !fs.isDir(idxPath) {
+        make parsed = json.parse(fs.read(idxPath))
+        if type(parsed) != "HASH" || type(parsed["packages"]) != "ARRAY" {
+            throw "仓库 index.json 格式不正确（需要 packages 数组）"
+        }
+        make packages = []
+        for item in parsed["packages"] {
+            make p = normalizeIndexPackage(item, repoDir)
+            if p != nil {
+                packages.push(p)
+            }
+        }
+        make errs = []
+        if type(parsed["errors"]) == "ARRAY" {
+            errs = parsed["errors"]
+        }
+        return {"repoDir": fs.abs(repoDir), "packages": packages, "errors": errs, "fromIndex": true}
+    }
+    make packages = []
+    make errors = []
+    for name in fs.list(repoDir) {
+        make full = fs.join(repoDir, name)
+        if fs.isDir(full) || !isChmName(name) {
+            continue
+        }
+        try {
+            make loaded = readArchiveWithManifest(full)
+            make meta = metaFromManifest(loaded["manifest"], loaded["archive"], name)
+            packages.push(meta)
+        } catch (e) {
+            errors.push(name + ": " + str(e))
+        }
+    }
+    return {"repoDir": fs.abs(repoDir), "packages": packages, "errors": errors, "fromIndex": false}
+}
+
+fn findRepoPackage(packages, name) {
+    for p in packages {
+        if str(p["name"]) == str(name) {
+            return p
+        }
+    }
+    return nil
+}
+
+// ── 安装、卸载与更新 ───────────────────────────────────────
+
+fn installArchive(chmPath, destBase, sourceType) {
+    make loaded = readArchiveWithManifest(chmPath)
+    make arc = loaded["archive"]
+    make mf = loaded["manifest"]
+    make nm = textField(mf, "name")
+    make imp = textField(mf, "import")
+    if len(nm) == 0 || !validName(nm) {
+        throw "chm.json name 缺失或不合法"
+    }
+    if len(imp) == 0 || !validName(imp) {
+        throw "chm.json import 缺失或不合法"
+    }
+    make reg = loadRegistry(destBase)
+    make other = findByImport(reg, imp)
+    if other != nil {
+        if str(other["name"]) != nm {
+            throw "import 名称 " + imp + " 已被包 " + str(other["name"]) + " 占用"
+        }
+    }
+    make staging = fs.join(destBase, ".chm-store-staging-" + imp)
+    if fs.exists(staging) {
+        fs.remove(staging, true)
+    }
+    fs.mkdir(destBase)
+    try {
+        make files = []
+        for e in arc["entries"] {
+            make ename = str(e["name"])
+            if len(ename) == 0 {
+                continue
+            }
+            make last = ename[len(ename) - 1]
+            if last == "/" {
+                continue
+            }
+            make data = entryData(arc["bytes"], e)
+            os.writeBinary(fs.join(staging, ename), data)
+            files.push(ename)
+        }
+        make v = validateDir(staging)
+        if !v["ok"] {
+            throw v["errors"][0]
+        }
+        make vm = v["manifest"]
+        if str(vm["name"]) != nm || str(vm["import"]) != imp {
+            throw "包内 chm.json 与归档清单不一致"
+        }
+        make dest = fs.join(destBase, imp)
+        make backup = fs.join(destBase, ".chm-store-old-" + imp)
+        if fs.exists(backup) {
+            fs.remove(backup, true)
+        }
+        make hadOld = false
+        if fs.exists(dest) {
+            fs.rename(dest, backup)
+            hadOld = true
+        }
+        try {
+            fs.rename(staging, dest)
+        } catch (e2) {
+            if hadOld {
+                try {
+                    fs.rename(backup, dest)
+                } catch (e3) {
+                }
+            }
+            throw e2
+        }
+        if hadOld {
+            fs.remove(backup, true)
+        }
+        make reg2 = loadRegistry(destBase)
+        reg2["packages"][nm] = {
+            "name": nm,
+            "import": imp,
+            "version": str(vm["version"]),
+            "source": fs.abs(chmPath),
+            "source_type": sourceType
+        }
+        saveRegistry(destBase, reg2)
+        return {
+            "name": nm,
+            "import": imp,
+            "version": str(vm["version"]),
+            "path": fs.abs(dest),
+            "files": files,
+            "bytes": arc["bytesLen"],
+            "sha256": arc["sha256"]
+        }
+    } catch (e) {
+        if fs.exists(staging) {
+            try {
+                fs.remove(staging, true)
+            } catch (e2) {
+            }
+        }
+        throw e
+    }
+}
+
+fn installedConstraintConflict(destBase, targetName, targetVersion, skipName) {
+    make reg = loadRegistry(destBase)
+    for pkgName in keys(reg["packages"]) {
+        make pn = str(pkgName)
+        if pn != str(skipName) && pn != str(targetName) {
+            make entry = reg["packages"][pkgName]
+            if entry != nil {
+                make imp = textField(entry, "import")
+                if len(imp) > 0 {
+                    make mfp = fs.join(destBase, imp, "chm.json")
+                    if fs.exists(mfp) && !fs.isDir(mfp) {
+                        try {
+                            make omf = json.parse(fs.read(mfp))
+                            if type(omf) == "HASH" {
+                                make reqs = requirementsOf(omf)
+                                for req in reqs {
+                                    if str(req["name"]) == str(targetName) {
+                                        make c = str(req["constraint"])
+                                        if !versionSatisfies(targetVersion, c) {
+                                            return "依赖冲突: " + pn + " 需要 " + str(targetName) + " " + c + "，目标版本 " + str(targetVersion) + " 不满足"
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e) {
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return ""
+}
+
+fn ensureRequirement(req, repoPackages, repoDir, destBase, stack, rootName) {
+    make dep = str(req["name"])
+    make constraint = str(req["constraint"])
+    if stack.contains(dep) {
+        make parent = ""
+        if len(stack) > 0 {
+            parent = str(stack[len(stack) - 1])
+        }
+        throw "检测到循环依赖: " + parent + " -> " + dep
+    }
+    make depEntry = findRepoPackage(repoPackages, dep)
+    if depEntry == nil {
+        throw "依赖包不在仓库中: " + dep
+    }
+    make repoVersion = str(depEntry["version"])
+    make cur = installedVersion(destBase, dep)
+    make curOK = false
+    if len(cur) > 0 && versionSatisfies(cur, constraint) {
+        curOK = true
+    }
+    if curOK {
+        if compareVersions(repoVersion, cur) > 0 && versionSatisfies(repoVersion, constraint) {
+            installPackage(dep, repoPackages, repoDir, destBase, stack, rootName)
+            return true
+        }
+        return false
+    }
+    if !versionSatisfies(repoVersion, constraint) {
+        make extra = ""
+        if len(cur) > 0 {
+            extra = "，已安装 " + cur
+        }
+        throw "依赖版本不满足: " + dep + " 需要 " + constraint + "，仓库中为 " + repoVersion + extra
+    }
+    installPackage(dep, repoPackages, repoDir, destBase, stack, rootName)
+    return true
+}
+
+fn installPackage(name, repoPackages, repoDir, destBase, stack, rootName) {
+    make entry = findRepoPackage(repoPackages, name)
+    if entry == nil {
+        throw "仓库中找不到包: " + str(name)
+    }
+    if stack.contains(str(name)) {
+        throw "检测到循环依赖: " + str(name)
+    }
+    stack.push(str(name))
+    try {
+        make chmPath = fs.join(repoDir, str(entry["file"]))
+        if !fs.exists(chmPath) || fs.isDir(chmPath) {
+            throw "包文件不存在: " + str(entry["file"])
+        }
+        make expected = str(entry["sha256"])
+        if len(expected) == 64 {
+            make actual = crypto.sha256(fs.read(chmPath))
+            if actual != expected {
+                throw "包摘要不匹配: " + str(name)
+            }
+        }
+        make mf = archiveManifestOnly(chmPath)
+        make nm = textField(mf, "name")
+        if nm != str(name) {
+            throw "chm.json name 与仓库索引不一致: " + str(name) + " != " + nm
+        }
+        make version = ""
+        try {
+            version = versionString(mf["version"])
+        } catch (e) {
+            throw str(e)
+        }
+        if len(version) == 0 {
+            version = "0.0.0"
+        }
+        make entryVersion = str(entry["version"])
+        if len(entryVersion) > 0 && version != entryVersion {
+            throw "chm.json version 与仓库索引不一致: " + str(name) + " != " + version
+        }
+        make skip = rootName
+        if len(str(skip)) == 0 {
+            skip = str(name)
+        }
+        make conflict = installedConstraintConflict(destBase, nm, version, skip)
+        if len(conflict) > 0 {
+            throw conflict
+        }
+        make reqList = requirementsOf(mf)
+        make installedDeps = []
+        for req in reqList {
+            make dep = str(req["name"])
+            if ensureRequirement(req, repoPackages, repoDir, destBase, stack, skip) {
+                installedDeps.push(dep)
+            }
+        }
+        make res = installArchive(chmPath, destBase, "file")
+        res["dependencies"] = installedDeps
+        stack.pop()
+        return res
+    } catch (e) {
+        stack.pop()
+        throw e
+    }
+}
+
+fn installLocalFile(chmPath, repoDir, destBase) {
+    if type(chmPath) != "STRING" || len(str(chmPath)) == 0 {
+        throw "包路径不能为空"
+    }
+    if !fs.exists(chmPath) || fs.isDir(chmPath) {
+        throw "找不到包文件: " + str(chmPath)
+    }
+    make mf = archiveManifestOnly(chmPath)
+    make nm = textField(mf, "name")
+    make version = ""
+    try {
+        version = versionString(mf["version"])
+    } catch (e) {
+        throw str(e)
+    }
+    if len(version) == 0 {
+        version = "0.0.0"
+    }
+    make conflict = installedConstraintConflict(destBase, nm, version, nm)
+    if len(conflict) > 0 {
+        throw conflict
+    }
+    make reqList = requirementsOf(mf)
+    make installedDeps = []
+    if len(reqList) > 0 {
+        make repo = loadRepo(repoDir)
+        make stack = []
+        if len(nm) > 0 {
+            stack.push(nm)
+        }
+        for req in reqList {
+            make dep = str(req["name"])
+            if ensureRequirement(req, repo["packages"], repoDir, destBase, stack, nm) {
+                installedDeps.push(dep)
+            }
+        }
+    }
+    make res = installArchive(chmPath, destBase, "file")
+    res["dependencies"] = installedDeps
+    return res
+}
+
+// ── HTTP API ──────────────────────────────────────────────
+
+server.getx("/api/health", fn(ctx) {
+    return apiOk({
+        "ok": true,
+        "app": "chm-store",
+        "version": APP_VERSION,
+        "repo": fs.abs(defaultRepoDir()),
+        "packages_dir": fs.abs(packagesDir())
+    })
+})
+
+fn packagesData(repoDir, q) {
+    make repo = loadRepo(repoDir)
+    make reg = loadRegistry(packagesDir())
+    make installedMap = reg["packages"]
+    make out = []
+    make needle = q.lower()
+    for p in repo["packages"] {
+        make hay = (str(p["name"]) + " " + str(p["import"]) + " " + str(p["description"]) + " " + str(p["author"])).lower()
+        if len(needle) > 0 && !hay.contains(needle) {
+            continue
+        }
+        make inst = installedMap[p["name"]]
+        make installed = false
+        make installedVersion = ""
+        make updateAvailable = false
+        if inst != nil {
+            installed = true
+            installedVersion = str(inst["version"])
+            if compareVersions(str(p["version"]), installedVersion) > 0 {
+                updateAvailable = true
+            }
+        }
+        out.push({
+            "name": str(p["name"]),
+            "import": str(p["import"]),
+            "version": str(p["version"]),
+            "description": str(p["description"]),
+            "author": str(p["author"]),
+            "requires": p["requires"],
+            "requirements": p["requirements"],
+            "file": str(p["file"]),
+            "bytes": p["bytes"],
+            "sha256": str(p["sha256"]),
+            "installed": installed,
+            "installed_version": installedVersion,
+            "update_available": updateAvailable
+        })
+    }
+    return {
+        "ok": true,
+        "app": "chm-store",
+        "version": APP_VERSION,
+        "repo": repo["repoDir"],
+        "query": q,
+        "from_index": repo["fromIndex"],
+        "total": len(out),
+        "packages": out,
+        "errors": repo["errors"]
+    }
+}
+
+server.getx("/api/packages", fn(ctx) {
+    make repoDir = defaultRepoDir()
+    make q = ""
+    try {
+        make query = ctx["query"]
+        if query != nil {
+            if query["q"] != nil {
+                q = str(query["q"])
+            }
+            if query["repo"] != nil && len(str(query["repo"])) > 0 {
+                repoDir = str(query["repo"])
+            }
+        }
+    } catch (e) {
+    }
+    try {
+        return apiOk(packagesData(repoDir, q))
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+// CBE 的 server 模块目前不把查询串从路由匹配里剥掉；界面统一用 POST 传 repo/q。
+server.postx("/api/packages", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return apiErr(400, "请求体不是合法 JSON")
+    }
+    make repoDir = defaultRepoDir()
+    if body["repo"] != nil && len(str(body["repo"])) > 0 {
+        repoDir = str(body["repo"])
+    }
+    make q = textField(body, "q")
+    try {
+        return apiOk(packagesData(repoDir, q))
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.getx("/api/installed", fn(ctx) {
+    try {
+        make reg = loadRegistry(packagesDir())
+        make out = []
+        for name in keys(reg["packages"]) {
+            make entry = reg["packages"][name]
+            out.push({
+                "name": str(name),
+                "import": textField(entry, "import"),
+                "version": textField(entry, "version"),
+                "source": textField(entry, "source"),
+                "source_type": textField(entry, "source_type")
+            })
+        }
+        return apiOk({"ok": true, "packages": out, "packages_dir": fs.abs(packagesDir())})
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.postx("/api/constraints/check", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return apiErr(400, "请求体不是合法 JSON")
+    }
+    if type(body["version"]) != "STRING" || type(body["constraint"]) != "STRING" {
+        return apiErr(400, "version 和 constraint 必须是字符串")
+    }
+    make version = str(body["version"])
+    make constraint = str(body["constraint"])
+    try {
+        return apiOk({
+            "ok": true,
+            "version": version,
+            "constraint": constraint,
+            "satisfies": versionSatisfies(version, constraint)
+        })
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.postx("/api/install", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return apiErr(400, "请求体不是合法 JSON")
+    }
+    make repoDir = defaultRepoDir()
+    if body["repo"] != nil && len(str(body["repo"])) > 0 {
+        repoDir = str(body["repo"])
+    }
+    make name = textField(body, "name")
+    make file = textField(body, "file")
+    try {
+        make destBase = packagesDir()
+        if len(file) > 0 {
+            make chmPath = file
+            if !fs.exists(chmPath) {
+                chmPath = fs.join(repoDir, file)
+            }
+            make res = installLocalFile(chmPath, repoDir, destBase)
+            return apiOk({"ok": true, "action": "installed", "installed": res})
+        }
+        if len(name) == 0 {
+            throw "缺少 name 或 file"
+        }
+        make repo = loadRepo(repoDir)
+        make res = installPackage(name, repo["packages"], repoDir, destBase, [], name)
+        return apiOk({"ok": true, "action": "installed", "installed": res})
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.postx("/api/update", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return apiErr(400, "请求体不是合法 JSON")
+    }
+    make repoDir = defaultRepoDir()
+    if body["repo"] != nil && len(str(body["repo"])) > 0 {
+        repoDir = str(body["repo"])
+    }
+    make name = textField(body, "name")
+    try {
+        make destBase = packagesDir()
+        make repo = loadRepo(repoDir)
+        make reg = loadRegistry(destBase)
+        make targets = []
+        if len(name) > 0 {
+            if reg["packages"][name] == nil {
+                throw "未安装: " + name
+            }
+            targets.push(name)
+        } else {
+            for n in keys(reg["packages"]) {
+                targets.push(str(n))
+            }
+        }
+        make updated = []
+        make skipped = []
+        make errors = []
+        for n in targets {
+            try {
+                make inst = reg["packages"][n]
+                if inst == nil {
+                    throw "未安装: " + n
+                }
+                make entry = findRepoPackage(repo["packages"], n)
+                if entry == nil {
+                    skipped.push({"name": n, "reason": "仓库中找不到该包"})
+                } else {
+                    make fromVer = str(inst["version"])
+                    make to = str(entry["version"])
+                    if compareVersions(to, fromVer) <= 0 {
+                        skipped.push({"name": n, "reason": "已是最新版本", "version": fromVer})
+                    } else {
+                        installPackage(n, repo["packages"], repoDir, destBase, [], n)
+                        updated.push({"name": n, "from": fromVer, "to": to})
+                        reg = loadRegistry(destBase)
+                    }
+                }
+            } catch (e) {
+                if len(name) > 0 {
+                    throw e
+                }
+                errors.push({"name": n, "error": str(e)})
+            }
+        }
+        return apiOk({"ok": true, "updated": updated, "skipped": skipped, "errors": errors})
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.postx("/api/uninstall", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return apiErr(400, "请求体不是合法 JSON")
+    }
+    make name = textField(body, "name")
+    make imp = textField(body, "import")
+    try {
+        make destBase = packagesDir()
+        make reg = loadRegistry(destBase)
+        make key = ""
+        make entry = nil
+        if len(name) > 0 {
+            if reg["packages"][name] != nil {
+                key = name
+                entry = reg["packages"][name]
+            } else {
+                for k in keys(reg["packages"]) {
+                    if key == "" {
+                        make cand = reg["packages"][k]
+                        if str(cand["import"]) == name {
+                            key = str(k)
+                            entry = cand
+                        }
+                    }
+                }
+            }
+        } else if len(imp) > 0 {
+            for k in keys(reg["packages"]) {
+                if key == "" {
+                    make cand = reg["packages"][k]
+                    if str(cand["import"]) == imp {
+                        key = str(k)
+                        entry = cand
+                    }
+                }
+            }
+        } else {
+            throw "缺少 name 或 import"
+        }
+        if entry == nil {
+            throw "未安装: " + name + imp
+        }
+        make targetImport = str(entry["import"])
+        if !validName(targetImport) {
+            throw "已安装登记中的 import 不合法: " + targetImport
+        }
+        make dest = fs.join(destBase, targetImport)
+        if fs.abs(fs.dir(dest)) != fs.abs(destBase) {
+            throw "安装路径越界: " + targetImport
+        }
+        if fs.exists(dest) {
+            fs.remove(dest, true)
+        }
+        reg["packages"].remove(key)
+        saveRegistry(destBase, reg)
+        return apiOk({
+            "ok": true,
+            "removed": {"name": key, "import": targetImport, "version": textField(entry, "version")}
+        })
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+// ── 启动 ──────────────────────────────────────────────────
+
+make port = DEFAULT_PORT
+make portText = os.getenv("CHM_STORE_PORT")
+if len(portText) > 0 {
+    port = int(portText)
+}
+make uiDir = envText("CHM_STORE_UI", "ui")
+print("chm-store " + APP_VERSION)
+print("打开 http://localhost:" + str(port))
+server.serve(port, uiDir)
