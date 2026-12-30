@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = process.env.CHM_STORE_MODE || "cbe";
-const exe = path.join(root, "chm-store.exe");
+const exe = process.env.APP_EXE || path.join(root, process.platform === "win32" ? "chm-store.exe" : "chm-store");
 const chpp = process.env.CHPP || path.resolve(root, "../../chronos/chpp.exe");
 const port = Number(process.env.CHM_STORE_PORT || (mode === "interpreter" ? 18797 : 18796));
 const base = `http://127.0.0.1:${port}`;

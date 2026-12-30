@@ -1,0 +1,228 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_NAME: chm-store
+  APP_BIN: chm-store
+  APP_TITLE: Chronospp Chm Store
+  UI_ENV: "CHM_STORE_UI"
+  MODE_ENV: CHM_STORE_MODE
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Read version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $V = $env:GITHUB_REF_NAME -replace '^v','' } else { $V = ((Select-String -Path "$env:APP_NAME.chpp" -Pattern 'const (APP_VERSION|VERSION) = "([^"]+)"').Matches[0].Groups[2].Value) }
+          "VERSION=$V" >> $env:GITHUB_ENV
+      - name: Download Chronospp
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path tools, dist | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/polear234/chronospp/releases/latest/download/chpp-windows-amd64.exe" -OutFile "tools\chpp.exe"
+          & "tools\chpp.exe" version
+          if ($LASTEXITCODE -ne 0) { throw "chpp is not runnable" }
+      - name: Build Windows executable
+        shell: pwsh
+        run: |
+          & "tools\chpp.exe" cbe "$env:APP_NAME.chpp" -o "dist\$env:APP_BIN.exe"
+          if ($LASTEXITCODE -ne 0) { throw "CBE build failed" }
+          & "dist\$env:APP_BIN.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "version check failed" }
+      - name: Smoke tests (CBE)
+        shell: pwsh
+        run: |
+          $env:APP_EXE = (Resolve-Path "dist\$env:APP_BIN.exe").Path
+          node tests/smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw "CBE smoke failed" }
+      - name: Smoke tests (interpreter)
+        shell: pwsh
+        run: |
+          $env:APP_EXE = (Resolve-Path "dist\$env:APP_BIN.exe").Path
+          $env:CHPP = (Resolve-Path "tools\chpp.exe").Path
+          Set-Item -Path ("Env:" + $env:MODE_ENV) -Value "interpreter"
+          node tests/smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw "interpreter smoke failed" }
+      - name: Locate WiX Toolset
+        id: wix
+        shell: pwsh
+        run: |
+          $c = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $c) {
+            choco install wixtoolset --version=3.14.1 -y --no-progress
+            $c = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\candle.exe" | Select-Object -First 1
+          }
+          "bin=$($c.DirectoryName)" >> $env:GITHUB_OUTPUT
+          Write-Host "WiX: $($c.DirectoryName)"
+      - name: Build MSI
+        shell: pwsh
+        run: |
+          $wix = "${{ steps.wix.outputs.bin }}"
+          New-Item -ItemType Directory -Force -Path obj | Out-Null
+          $src = (Resolve-Path "dist\$env:APP_BIN.exe").Path
+          $lic = (Resolve-Path "packaging\windows\LICENSE.rtf").Path
+          $msiVersion = ($env:VERSION -split '-')[0]
+          & "$wix\candle.exe" "-dsource=$src" "-dversion=$msiVersion" "-dlicense=$lic" "-out" "obj\app.wixobj" "packaging\windows\app.wxs"
+          if ($LASTEXITCODE -ne 0) { throw "candle failed" }
+          & "$wix\light.exe" -ext WixUIExtension "-out" "dist\$env:APP_BIN-$env:VERSION-windows-amd64.msi" "obj\app.wixobj"
+          if ($LASTEXITCODE -ne 0) { throw "light failed" }
+      - name: Build portable ZIP
+        shell: pwsh
+        run: |
+          $stage = "portable"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "dist\$env:APP_BIN.exe" "$stage\$env:APP_BIN.exe"
+          if (Test-Path "ui") { Copy-Item "ui" "$stage\ui" -Recurse }
+          if (Test-Path "examples") { Copy-Item "examples" "$stage\examples" -Recurse }
+          Copy-Item README.md, CHANGELOG.md, LICENSE "$stage\"
+          foreach ($f in @("ChmStudio.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll", "chm-studio-window.ps1", "chm-studio-window.cmd")) {
+            if (Test-Path $f) { Copy-Item $f "$stage\" }
+          }
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\$env:APP_BIN-$env:VERSION-windows-amd64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-amd64
+          path: dist/*
+          retention-days: 7
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential
+      - name: Read version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then VERSION=$(printf '%s' "$GITHUB_REF_NAME" | sed 's/^v//'); else VERSION=$(grep -m1 -oE 'const (APP_VERSION|VERSION) = "[^"]+"' "$APP_NAME.chpp" | sed -E 's/.*"([^"]+)"/\1/'); fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Download Chronospp
+        run: |
+          mkdir -p tools dist
+          curl -fsSL --retry 3 -o tools/chpp "https://github.com/polear234/chronospp/releases/latest/download/chpp-linux-${{ matrix.arch }}"
+          chmod +x tools/chpp
+          tools/chpp version
+      - name: Build Linux executable
+        run: |
+          tools/chpp cbe "$APP_NAME.chpp" -o "dist/$APP_BIN"
+          chmod +x "dist/$APP_BIN"
+          "dist/$APP_BIN" --version
+      - name: Smoke tests (CBE)
+        run: |
+          APP_EXE="$PWD/dist/$APP_BIN" node tests/smoke.mjs
+      - name: Smoke tests (interpreter)
+        run: |
+          env "$MODE_ENV=interpreter" APP_EXE="$PWD/dist/$APP_BIN" CHPP="$PWD/tools/chpp" node tests/smoke.mjs
+      - name: Package deb and tar.gz
+        run: |
+          ARCH="${{ matrix.arch }}"
+          PKG="$(mktemp -d)"
+          mkdir -p "$PKG/DEBIAN" "$PKG/usr/local/bin" "$PKG/usr/share/doc/$APP_BIN"
+          if [ -n "$UI_ENV" ]; then
+            mkdir -p "$PKG/usr/local/lib/$APP_BIN" "$PKG/usr/share/$APP_BIN"
+            cp "dist/$APP_BIN" "$PKG/usr/local/lib/$APP_BIN/$APP_BIN"
+            chmod 755 "$PKG/usr/local/lib/$APP_BIN/$APP_BIN"
+            if [ -d ui ]; then cp -r ui "$PKG/usr/share/$APP_BIN/ui"; fi
+            if [ -d examples ]; then cp -r examples "$PKG/usr/share/$APP_BIN/examples"; fi
+            cat > "$PKG/usr/local/bin/$APP_BIN" <<EOF
+          #!/bin/sh
+          export $UI_ENV=/usr/share/$APP_BIN/ui
+          exec /usr/local/lib/$APP_BIN/$APP_BIN "\$@"
+          EOF
+            chmod 755 "$PKG/usr/local/bin/$APP_BIN"
+          else
+            cp "dist/$APP_BIN" "$PKG/usr/local/bin/$APP_BIN"
+            chmod 755 "$PKG/usr/local/bin/$APP_BIN"
+          fi
+          cp README.md CHANGELOG.md LICENSE "$PKG/usr/share/doc/$APP_BIN/"
+          cat > "$PKG/DEBIAN/control" <<EOF
+          Package: $APP_BIN
+          Version: $VERSION
+          Section: utils
+          Priority: optional
+          Architecture: $ARCH
+          Maintainer: Chronospp Contributors <chronos@example.com>
+          Depends: libc6
+          Description: $APP_TITLE
+           Local tool built with Chronospp.
+          EOF
+          dpkg-deb --build --root-owner-group "$PKG" "dist/${APP_BIN}_${VERSION}_${ARCH}.deb"
+          rm -rf "$PKG"
+          STAGE="dist/$APP_BIN-$VERSION-linux-$ARCH"
+          mkdir -p "$STAGE"
+          cp "dist/$APP_BIN" "$STAGE/$APP_BIN"
+          if [ -d ui ]; then cp -r ui "$STAGE/ui"; fi
+          if [ -d examples ]; then cp -r examples "$STAGE/examples"; fi
+          cp README.md CHANGELOG.md LICENSE "$STAGE/"
+          tar -czf "dist/$APP_BIN-$VERSION-linux-$ARCH.tar.gz" -C dist "$(basename "$STAGE")"
+          rm -rf "$STAGE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          retention-days: 7
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Notes
+        run: |
+          {
+            printf '%s %s\n\n' "$APP_TITLE" "$GITHUB_REF_NAME"
+            printf '### 安装\n\n'
+            printf '**Windows**：下载 .msi 双击安装，安装器会把安装目录加入 PATH；或下载 .zip 解压即用。\n\n'
+            printf '**Linux**：下载 .deb 后执行 sudo dpkg -i %s_%s_amd64.deb（命令会安装到 PATH）；或下载 .tar.gz 解压即用。\n\n' "$APP_BIN" "$(printf '%s' "$GITHUB_REF_NAME" | sed 's/^v//')"
+            printf '### 文件\n\n'
+            for f in dist/*; do [ -f "$f" ] && printf -- '- %s\n' "$(basename "$f")"; done
+            printf '\n### 更新日志 / Changelog\n\n'
+            awk '/^## 未发布/{p=1} /^## / && !/^## 未发布/ && p==1 {p=0} p' CHANGELOG.md > /tmp/section.md
+            if [ -s /tmp/section.md ]; then cat /tmp/section.md; else head -n 50 CHANGELOG.md; fi
+          } > NOTES.md
+          cat NOTES.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file NOTES.md
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$APP_TITLE $GITHUB_REF_NAME" --notes-file NOTES.md
+          fi

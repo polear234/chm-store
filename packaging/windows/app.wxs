@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Chronospp Chm Store" Language="1033" Codepage="936" Version="$(var.version)" Manufacturer="Chronospp Contributors" UpgradeCode="4BC93EE8-7AD1-4DE4-AB4F-D0B25D40E00B">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Chronospp Chm Store is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <UIRef Id="WixUI_Minimal" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Chronospp Chm Store has been installed successfully.&#xD;&#xA;&#xD;&#xA;Open a new terminal and type: chm-store" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.license)" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Chronospp Chm Store">
+          <Component Id="MainExe" Guid="*" Win64="yes">
+            <File Id="MainExeFile" Source="$(var.source)" Name="chm-store.exe" KeyPath="yes" />
+            <Environment Id="PathEnv" Name="PATH" Value="[INSTALLDIR]" Permanent="no" Part="last" Action="set" System="yes" />
+          <Environment Id="UiEnv" Name="CHM_STORE_UI" Value="[INSTALLDIR]ui" Permanent="no" Part="last" Action="set" System="yes" />
+          </Component>
+          <Component Id="Docs" Guid="*" Win64="yes">
+        <File Id="Doc_README_md" Source="README.md" KeyPath="yes" />
+        <File Id="Doc_CHANGELOG_md" Source="CHANGELOG.md" />
+        <File Id="Doc_LICENSE" Source="LICENSE" />
+          </Component>
+<Directory Id="D_ui" Name="ui">
+  <Component Id="C_ui" Guid="*" Win64="yes">
+    <File Id="F_ui_index_html" Source="ui\index.html" Name="index.html" KeyPath="yes" />
+  </Component>
+</Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="MainFeature" Title="Chronospp Chm Store" Level="1">
+      <ComponentRef Id="MainExe" />
+      <ComponentRef Id="Docs" />
+      <ComponentRef Id="C_ui" />
+    </Feature>
+  </Product>
+</Wix>
