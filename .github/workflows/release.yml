@@ -31,9 +31,14 @@ jobs:
           "VERSION=$V" >> $env:GITHUB_ENV
       - name: Download Chronospp
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          $tag = gh release list -R polear234/chronospp -L 1 --json tagName --jq '.[0].tagName'
+          if (-not $tag) { throw "cannot resolve latest Chronospp release" }
+          Write-Host "Chronospp release: $tag"
           New-Item -ItemType Directory -Force -Path tools, dist | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/polear234/chronospp/releases/latest/download/chpp-windows-amd64.exe" -OutFile "tools\chpp.exe"
+          Invoke-WebRequest -Uri "https://github.com/polear234/chronospp/releases/download/$tag/chpp-windows-amd64.exe" -OutFile "tools\chpp.exe"
           & "tools\chpp.exe" version
           if ($LASTEXITCODE -ne 0) { throw "chpp is not runnable" }
       - name: Build Windows executable
@@ -122,9 +127,14 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then VERSION=$(printf '%s' "$GITHUB_REF_NAME" | sed 's/^v//'); else VERSION=$(grep -m1 -oE 'const (APP_VERSION|VERSION) = "[^"]+"' "$APP_NAME.chpp" | sed -E 's/.*"([^"]+)"/\1/'); fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Download Chronospp
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          TAG=$(gh release list -R polear234/chronospp -L 1 --json tagName --jq '.[0].tagName')
+          if [ -z "$TAG" ]; then echo "cannot resolve latest Chronospp release"; exit 1; fi
+          echo "Chronospp release: $TAG"
           mkdir -p tools dist
-          curl -fsSL --retry 3 -o tools/chpp "https://github.com/polear234/chronospp/releases/latest/download/chpp-linux-${{ matrix.arch }}"
+          curl -fsSL --retry 3 -o tools/chpp "https://github.com/polear234/chronospp/releases/download/$TAG/chpp-linux-${{ matrix.arch }}"
           chmod +x tools/chpp
           tools/chpp version
       - name: Build Linux executable
