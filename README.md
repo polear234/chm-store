@@ -2,7 +2,7 @@
 
 用 Chronospp 编写的本地 `.chm` 包商店：读取本地仓库里的包，浏览、搜索，并把包装到本机 Chronospp 的包目录。全部逻辑在本机完成，不依赖云端。
 
-## 当前功能（0.2.0）
+## 当前功能（0.3.0）
 
 - **浏览**：优先读取仓库里的 `index.json`（chm-studio 的 `POST /api/index` 生成）；没有索引时直接扫描目录下的 `.chm`，无法读取的包记录在 `errors`，不影响其它包。
 - **搜索**：按包名、导入名、描述、作者做不区分大小写的子串过滤。
@@ -14,6 +14,7 @@
 - **本地文件安装**：`POST /api/install` 传 `file` 可以直接安装仓库外的 `.chm`。
 - **本地工作台 UI**：App Craft Pro V3.0 风格，日光/暗夜双模式、液态玻璃、0.20s 原位缩放详情、安装飞珠、星花完成礼、棱镜开屏与响应式布局。
 - **与 chmm 兼容**：安装目录和登记文件沿用 chmm 约定：`~/.chronos/packages/<import>` 与 `~/.chronos/packages/.chmm-registry.json`；可用 `CHMM_PACKAGES_DIR` 覆盖。
+- **命令行入口**：`chm-store.exe` 支持 `--version`、`--help`、`list`、`search`、`install`、`update`、`uninstall`，无需启动 HTTP 服务即可查询和安装包；`--repo` / `--packages` 可临时覆盖仓库与安装目录。
 
 ## 运行
 
@@ -46,6 +47,40 @@ curl -X POST http://localhost:8787/api/index \
 
 也可以只把 `.chm` 文件放进目录，不生成 `index.json`，chm-store 会直接扫描。
 
+## 命令行
+
+不带参数运行会启动 Web 服务；带子命令时执行一次性 CLI 操作：
+
+```bash
+# 查看版本与帮助
+./chm-store.exe --version
+./chm-store.exe --help
+
+# 列出已安装的包（默认 ~/.chronos/packages）
+./chm-store.exe list
+
+# 搜索仓库里的包（默认仓库为 CHM_STORE_REPO 或 repo）
+./chm-store.exe --repo path/to/repo search alpha
+
+# 安装仓库里的包或本地 .chm 文件
+./chm-store.exe --repo path/to/repo --packages path/to/packages install alpha
+./chm-store.exe --repo path/to/repo --packages path/to/packages install path/to/gamma.chm
+
+# 更新全部或指定已安装包
+./chm-store.exe --repo path/to/repo update
+./chm-store.exe --repo path/to/repo update alpha
+
+# 按包名或导入名卸载
+./chm-store.exe uninstall alpha
+```
+
+解释器下 `chpp run` 不会把额外参数传给脚本，可用 `CHM_STORE_ARGS` 传入参数：
+
+```bash
+CHM_STORE_ARGS="--repo path/to/repo search alpha" chpp run chm-store.chpp
+CHM_STORE_ARGS="--packages path/to/packages list" chpp run chm-store.chpp
+```
+
 ## 后端 API
 
 | 方法 | 路径 | 请求体 | 说明 |
@@ -70,7 +105,7 @@ node tests/smoke.mjs
 CHM_STORE_MODE=interpreter node tests/smoke.mjs
 ```
 
-测试会在临时目录里生成真实 ZIP store 格式的 `.chm`（alpha 依赖 beta，delta/consumer/epsilon 带版本约束，另有一个损坏文件），然后验证：健康检查、UI 静态页、约束矩阵（与 chmm 的 `TestVersionSatisfies` 对齐）、扫描仓库、索引仓库、搜索（英文/中文）、安装及依赖约束、依赖版本不满足、已安装包冲突（阻止 beta/alpha 升级）、更新单个、更新全部、按包名/导入名卸载、本地文件安装、错误路径。
+测试会在临时目录里生成真实 ZIP store 格式的 `.chm`（alpha 依赖 beta，delta/consumer/epsilon 带版本约束，另有一个损坏文件），然后验证：健康检查、UI 静态页、约束矩阵（与 chmm 的 `TestVersionSatisfies` 对齐）、扫描仓库、索引仓库、搜索（英文/中文）、安装及依赖约束、依赖版本不满足、已安装包冲突（阻止 beta/alpha 升级）、更新单个、更新全部、按包名/导入名卸载、本地文件安装、错误路径，以及 CLI 的 `--version` / `--help` / `list` / `search` / `install` / `update` / `uninstall`（含本地文件安装与错误退出）。
 
 UI 体检：
 
@@ -90,6 +125,7 @@ node "$HOME/.dsh/skills/app-craft-pro/scripts/audit.mjs" ui/index.html
 - 安装不做签名校验；`sha256` 仅在仓库索引提供时核对归档本身。
 - 安装替换是暂存目录 + 备份改名；失败时会尽量恢复旧目录，但不提供跨多包的全局事务。
 - CBE 当前对 `try` 块内的 `continue`/`break` 处理有问题，本应用已避开这种写法。
+- CLI 已有参数入口，但尚未提供原生窗口壳；`--repo` / `--packages` 只作用于本次 CLI 调用，启动服务时仍通过环境变量配置。
 
 ## 目录
 

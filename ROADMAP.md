@@ -18,11 +18,17 @@
 - [x] `/api/constraints/check` 与 UI 约束展示
 - [x] 约束矩阵与冲突场景 smoke 测试
 
+## 已完成（0.3.0）
+
+- [x] CLI 参数入口：`--version` / `--help` / `list` / `search` / `install` / `update` / `uninstall`
+- [x] `--repo` / `--packages` 临时覆盖，以及解释器 `CHM_STORE_ARGS`
+- [x] CLI 与 HTTP API 共用安装/更新/卸载实现，smoke 覆盖两种模式
+
 ## 下一步
 
 - [ ] 从 GitHub 仓库/URL 拉取 `.chm` 与仓库索引
 - [ ] 多版本仓库与更细的更新计划
 - [ ] 压缩（deflate）`.chm` 条目支持
 - [ ] 包签名与 SHA256SUMS 校验
-- [ ] CLI 参数入口与原生窗口壳
+- [ ] 原生窗口壳
 - [ ] UI 细节增强：更新日志、依赖图、安装历史

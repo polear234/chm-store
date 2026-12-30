@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- 新增命令行参数入口：`chm-store.exe --version` / `--help`、`list`、`search [关键词]`、`install <包名|文件.chm>`、`update [包名]`、`uninstall <包名|导入名>`；不带参数时仍启动本地 Web 服务。
+- 新增全局选项 `--repo <目录>` 与 `--packages <目录>`，临时覆盖仓库和安装目录；解释器下可用 `CHM_STORE_ARGS` 传入参数。
+- Windows 下通过 FFI 读取 `GetCommandLineA`，Unix 下读取 `/proc/self/cmdline`，与 TinyGit 的参数读取方式一致。
+- 将安装、更新、卸载逻辑提取为 `installFromRequest` / `updatePackages` / `uninstallPackage`，HTTP API 与 CLI 共用同一套实现，保持原有 API 行为与错误文案。
+- smoke 测试新增 CLI 覆盖：版本/帮助/空列表/搜索/安装（含依赖与本地 `.chm`）/更新/卸载/错误退出；CBE 与解释器两种模式通过。
+- `APP_VERSION` 升为 `0.3.0`；README 增加命令行用法与边界说明。
+
 ## 0.2.0
 
 - 新增依赖版本约束求值：`requires` 支持包名数组（通配 `*`）和 `{包名: 约束}` 对象；移植 chmm 的 `versionSatisfies` 规则（`*`、精确版本、`!=`、`>=`、`<=`、`>`、`<`、`=`、`^`、`~`、空格与、`||` 或），版本比较支持 `v` 前缀与 `-`/`+` 后缀截断。

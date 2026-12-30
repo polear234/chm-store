@@ -4,6 +4,8 @@
 //   chpp run chm-store.chpp
 //   chpp cbe chm-store.chpp -o chm-store.exe
 //   打开 http://localhost:8790
+//   chm-store.exe --help
+//   chm-store.exe --repo repo --packages ~/.chronos/packages install alpha
 //
 // 环境变量：
 //   CHM_STORE_PORT        监听端口，默认 8790
@@ -16,10 +18,146 @@ import "json"
 import "fs"
 import "os"
 import "crypto"
+import "ffi"
 
-const APP_VERSION = "0.2.0"
+const APP_VERSION = "0.3.0"
 const DEFAULT_PORT = 8790
 const MAX_ARCHIVE_BYTES = 67108864
+
+// ── CLI 参数读取（Windows 用 FFI 读取 GetCommandLineA；Unix 读 /proc/self/cmdline） ──
+
+fn bytesToText(bytes) {
+    make digits = "0123456789abcdef"
+    make hex = ""
+    for b in bytes {
+        make n = b % 256
+        if n < 0 {
+            n = n + 256
+        }
+        hex = hex + digits[floor(n / 16)] + digits[n % 16]
+    }
+    return crypto.hexDecode(hex)
+}
+
+fn splitWinArgs(s) {
+    make out = []
+    make cur = ""
+    make inQuote = false
+    make has = false
+    make i = 0
+    make text = str(s)
+    while i < len(text) {
+        make ch = text[i]
+        if ch == "\"" {
+            inQuote = !inQuote
+            has = true
+        } else if !inQuote && (ch == " " || ch == "\t") {
+            if has {
+                out.push(cur)
+                cur = ""
+                has = false
+            }
+        } else {
+            cur = cur + ch
+            has = true
+        }
+        i = i + 1
+    }
+    if has {
+        out.push(cur)
+    }
+    return out
+}
+
+fn unixRawArgs() {
+    make data = []
+    try {
+        data = os.readBinary("/proc/self/cmdline")
+    } catch (e) {
+        data = []
+    }
+    make out = []
+    make cur = []
+    for b in data {
+        if b == 0 {
+            if len(cur) > 0 {
+                out.push(bytesToText(cur))
+                cur = []
+            }
+        } else {
+            cur.push(b)
+        }
+    }
+    if len(cur) > 0 {
+        out.push(bytesToText(cur))
+    }
+    return out
+}
+
+fn rawArgs() {
+    if os.getenv("OS") == "Windows_NT" {
+        try {
+            make k = ffi.load("kernel32.dll")
+            make p = k.call("GetCommandLineA")
+            return splitWinArgs(ffi.str(p))
+        } catch (e) {
+            return []
+        }
+    }
+    return unixRawArgs()
+}
+
+fn cliArgs() {
+    // 解释器下 chpp run 不会把额外参数传给脚本；可用 CHM_STORE_ARGS 传入参数。
+    make envArgs = os.getenv("CHM_STORE_ARGS")
+    if len(envArgs) > 0 {
+        return splitWinArgs(envArgs)
+    }
+    make raw = rawArgs()
+    if len(raw) >= 3 && raw[1] == "run" && fs.base(raw[0]).lower().contains("chpp") {
+        make out = []
+        make i = 3
+        while i < len(raw) {
+            out.push(raw[i])
+            i = i + 1
+        }
+        return out
+    }
+    make out = []
+    make i = 1
+    while i < len(raw) {
+        out.push(raw[i])
+        i = i + 1
+    }
+    return out
+}
+
+fn parseCli(argv) {
+    make opts = {"repo": defaultRepoDir(), "packages": packagesDir()}
+    make rest = []
+    make i = 0
+    while i < len(argv) {
+        make a = str(argv[i])
+        if a == "--repo" {
+            if i + 1 >= len(argv) {
+                throw "缺少 --repo 的目录"
+            }
+            opts["repo"] = str(argv[i + 1])
+            i = i + 2
+        } else if a == "--packages" {
+            if i + 1 >= len(argv) {
+                throw "缺少 --packages 的目录"
+            }
+            opts["packages"] = str(argv[i + 1])
+            i = i + 2
+        } else {
+            rest.push(a)
+            i = i + 1
+        }
+    }
+    opts["rest"] = rest
+    return opts
+}
 
 // ── 通用工具 ──────────────────────────────────────────────
 
@@ -1304,6 +1442,259 @@ fn installLocalFile(chmPath, repoDir, destBase) {
     return res
 }
 
+fn installFromRequest(name, file, repoDir, destBase) {
+    if len(file) > 0 {
+        make chmPath = file
+        if !fs.exists(chmPath) {
+            chmPath = fs.join(repoDir, file)
+        }
+        make res = installLocalFile(chmPath, repoDir, destBase)
+        return {"ok": true, "action": "installed", "installed": res}
+    }
+    if len(name) == 0 {
+        throw "缺少 name 或 file"
+    }
+    make repo = loadRepo(repoDir)
+    make res = installPackage(name, repo["packages"], repoDir, destBase, [], name)
+    return {"ok": true, "action": "installed", "installed": res}
+}
+
+fn updatePackages(name, repoDir, destBase) {
+    make repo = loadRepo(repoDir)
+    make reg = loadRegistry(destBase)
+    make targets = []
+    if len(name) > 0 {
+        if reg["packages"][name] == nil {
+            throw "未安装: " + name
+        }
+        targets.push(name)
+    } else {
+        for n in keys(reg["packages"]) {
+            targets.push(str(n))
+        }
+    }
+    make updated = []
+    make skipped = []
+    make errors = []
+    for n in targets {
+        try {
+            make inst = reg["packages"][n]
+            if inst == nil {
+                throw "未安装: " + n
+            }
+            make entry = findRepoPackage(repo["packages"], n)
+            if entry == nil {
+                skipped.push({"name": n, "reason": "仓库中找不到该包"})
+            } else {
+                make fromVer = str(inst["version"])
+                make to = str(entry["version"])
+                if compareVersions(to, fromVer) <= 0 {
+                    skipped.push({"name": n, "reason": "已是最新版本", "version": fromVer})
+                } else {
+                    installPackage(n, repo["packages"], repoDir, destBase, [], n)
+                    updated.push({"name": n, "from": fromVer, "to": to})
+                    reg = loadRegistry(destBase)
+                }
+            }
+        } catch (e) {
+            if len(name) > 0 {
+                throw e
+            }
+            errors.push({"name": n, "error": str(e)})
+        }
+    }
+    return {"ok": true, "updated": updated, "skipped": skipped, "errors": errors}
+}
+
+fn uninstallPackage(name, imp, destBase) {
+    make reg = loadRegistry(destBase)
+    make key = ""
+    make entry = nil
+    if len(name) > 0 {
+        if reg["packages"][name] != nil {
+            key = name
+            entry = reg["packages"][name]
+        } else {
+            for k in keys(reg["packages"]) {
+                if key == "" {
+                    make cand = reg["packages"][k]
+                    if str(cand["import"]) == name {
+                        key = str(k)
+                        entry = cand
+                    }
+                }
+            }
+        }
+    } else if len(imp) > 0 {
+        for k in keys(reg["packages"]) {
+            if key == "" {
+                make cand = reg["packages"][k]
+                if str(cand["import"]) == imp {
+                    key = str(k)
+                    entry = cand
+                }
+            }
+        }
+    } else {
+        throw "缺少 name 或 import"
+    }
+    if entry == nil {
+        throw "未安装: " + name + imp
+    }
+    make targetImport = str(entry["import"])
+    if !validName(targetImport) {
+        throw "已安装登记中的 import 不合法: " + targetImport
+    }
+    make dest = fs.join(destBase, targetImport)
+    if fs.abs(fs.dir(dest)) != fs.abs(destBase) {
+        throw "安装路径越界: " + targetImport
+    }
+    if fs.exists(dest) {
+        fs.remove(dest, true)
+    }
+    reg["packages"].remove(key)
+    saveRegistry(destBase, reg)
+    return {
+        "ok": true,
+        "removed": {"name": key, "import": targetImport, "version": textField(entry, "version")}
+    }
+}
+
+// ── CLI 命令 ──────────────────────────────────────────────
+
+fn cliHelp() {
+    print("chm-store " + APP_VERSION)
+    print("")
+    print("用法:")
+    print("  chm-store                         启动本地 Web 包商店")
+    print("  chm-store list                    列出已安装的包")
+    print("  chm-store search [关键词]         搜索仓库里的包")
+    print("  chm-store install <包名|文件.chm> 安装仓库包或本地文件")
+    print("  chm-store update [包名]           更新全部或指定已安装包")
+    print("  chm-store uninstall <包名|导入名> 卸载已安装包")
+    print("  chm-store --version               显示版本")
+    print("  chm-store --help                  显示帮助")
+    print("")
+    print("选项:")
+    print("  --repo <目录>                     仓库目录（默认 CHM_STORE_REPO 或 repo）")
+    print("  --packages <目录>                 安装目录（默认 CHMM_PACKAGES_DIR 或 ~/.chronos/packages）")
+    print("")
+    print("环境变量: CHM_STORE_PORT / CHM_STORE_UI / CHM_STORE_REPO / CHMM_PACKAGES_DIR")
+    print("解释器下可用 CHM_STORE_ARGS=\"install demo\" 传入参数。")
+}
+
+fn cmdList(packagesBase) {
+    make reg = loadRegistry(packagesBase)
+    make names = keys(reg["packages"])
+    if len(names) == 0 {
+        print("未安装任何包。")
+        return
+    }
+    print("已安装 " + str(len(names)) + " 个包（" + fs.abs(packagesBase) + "）")
+    for n in names {
+        make entry = reg["packages"][n]
+        print("  " + str(n) + " " + textField(entry, "version") + "  import=" + textField(entry, "import") + "  source=" + textField(entry, "source_type"))
+    }
+}
+
+fn cmdSearch(repoDir, q) {
+    make data = packagesData(repoDir, q)
+    make sourceText = "扫描 .chm"
+    if data["from_index"] {
+        sourceText = "index.json"
+    }
+    print("仓库：" + str(data["repo"]) + "（" + sourceText + "）")
+    print("找到 " + str(data["total"]) + " 个包")
+    for p in data["packages"] {
+        make status = "未安装"
+        if p["installed"] {
+            status = "已安装 " + str(p["installed_version"])
+        }
+        if p["update_available"] {
+            status = status + "，可更新到 " + str(p["version"])
+        }
+        print("  " + str(p["name"]) + " " + str(p["version"]) + "  import=" + str(p["import"]) + "  [" + status + "]  " + str(p["description"]))
+    }
+    for e in data["errors"] {
+        print("  警告: " + str(e))
+    }
+}
+
+fn endsWithText(s, suffix) {
+    make text = str(s)
+    make suf = str(suffix)
+    if len(text) < len(suf) {
+        return false
+    }
+    make start = len(text) - len(suf)
+    make i = 0
+    while i < len(suf) {
+        if text[start + i] != suf[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn cmdInstall(target, repoDir, destBase) {
+    if len(target) == 0 {
+        throw "缺少安装目标（包名或 .chm 文件）"
+    }
+    make name = ""
+    make file = ""
+    if endsWithText(target.lower(), ".chm") {
+        file = target
+    } else {
+        name = target
+    }
+    make res = installFromRequest(name, file, repoDir, destBase)
+    make inst = res["installed"]
+    print("已安装 " + str(inst["name"]) + " " + str(inst["version"]) + " -> " + str(inst["path"]))
+    make deps = inst["dependencies"]
+    if len(deps) > 0 {
+        make depText = ""
+        for d in deps {
+            if len(depText) > 0 {
+                depText = depText + ", "
+            }
+            depText = depText + str(d)
+        }
+        print("同时安装依赖: " + depText)
+    }
+}
+
+fn cmdUpdate(name, repoDir, destBase) {
+    make res = updatePackages(name, repoDir, destBase)
+    make updated = res["updated"]
+    make skipped = res["skipped"]
+    make errors = res["errors"]
+    for u in updated {
+        print("已更新 " + str(u["name"]) + " " + str(u["from"]) + " -> " + str(u["to"]))
+    }
+    for s in skipped {
+        print("跳过 " + str(s["name"]) + ": " + str(s["reason"]))
+    }
+    for e in errors {
+        print("失败 " + str(e["name"]) + ": " + str(e["error"]))
+    }
+    if len(updated) == 0 && len(skipped) == 0 && len(errors) == 0 {
+        print("没有可更新的包。")
+    }
+    if len(errors) > 0 {
+        throw "有 " + str(len(errors)) + " 个包更新失败"
+    }
+}
+
+fn cmdUninstall(target, destBase) {
+    if len(target) == 0 {
+        throw "缺少要卸载的包名或导入名"
+    }
+    make res = uninstallPackage(target, "", destBase)
+    make rm = res["removed"]
+    print("已卸载 " + str(rm["name"]) + " " + str(rm["version"]) + " (import=" + str(rm["import"]) + ")")
+}
+
 // ── HTTP API ──────────────────────────────────────────────
 
 server.getx("/api/health", fn(ctx) {
@@ -1461,21 +1852,7 @@ server.postx("/api/install", fn(ctx) {
     make name = textField(body, "name")
     make file = textField(body, "file")
     try {
-        make destBase = packagesDir()
-        if len(file) > 0 {
-            make chmPath = file
-            if !fs.exists(chmPath) {
-                chmPath = fs.join(repoDir, file)
-            }
-            make res = installLocalFile(chmPath, repoDir, destBase)
-            return apiOk({"ok": true, "action": "installed", "installed": res})
-        }
-        if len(name) == 0 {
-            throw "缺少 name 或 file"
-        }
-        make repo = loadRepo(repoDir)
-        make res = installPackage(name, repo["packages"], repoDir, destBase, [], name)
-        return apiOk({"ok": true, "action": "installed", "installed": res})
+        return apiOk(installFromRequest(name, file, repoDir, packagesDir()))
     } catch (e) {
         return apiErr(500, str(e))
     }
@@ -1492,51 +1869,7 @@ server.postx("/api/update", fn(ctx) {
     }
     make name = textField(body, "name")
     try {
-        make destBase = packagesDir()
-        make repo = loadRepo(repoDir)
-        make reg = loadRegistry(destBase)
-        make targets = []
-        if len(name) > 0 {
-            if reg["packages"][name] == nil {
-                throw "未安装: " + name
-            }
-            targets.push(name)
-        } else {
-            for n in keys(reg["packages"]) {
-                targets.push(str(n))
-            }
-        }
-        make updated = []
-        make skipped = []
-        make errors = []
-        for n in targets {
-            try {
-                make inst = reg["packages"][n]
-                if inst == nil {
-                    throw "未安装: " + n
-                }
-                make entry = findRepoPackage(repo["packages"], n)
-                if entry == nil {
-                    skipped.push({"name": n, "reason": "仓库中找不到该包"})
-                } else {
-                    make fromVer = str(inst["version"])
-                    make to = str(entry["version"])
-                    if compareVersions(to, fromVer) <= 0 {
-                        skipped.push({"name": n, "reason": "已是最新版本", "version": fromVer})
-                    } else {
-                        installPackage(n, repo["packages"], repoDir, destBase, [], n)
-                        updated.push({"name": n, "from": fromVer, "to": to})
-                        reg = loadRegistry(destBase)
-                    }
-                }
-            } catch (e) {
-                if len(name) > 0 {
-                    throw e
-                }
-                errors.push({"name": n, "error": str(e)})
-            }
-        }
-        return apiOk({"ok": true, "updated": updated, "skipped": skipped, "errors": errors})
+        return apiOk(updatePackages(name, repoDir, packagesDir()))
     } catch (e) {
         return apiErr(500, str(e))
     }
@@ -1550,58 +1883,7 @@ server.postx("/api/uninstall", fn(ctx) {
     make name = textField(body, "name")
     make imp = textField(body, "import")
     try {
-        make destBase = packagesDir()
-        make reg = loadRegistry(destBase)
-        make key = ""
-        make entry = nil
-        if len(name) > 0 {
-            if reg["packages"][name] != nil {
-                key = name
-                entry = reg["packages"][name]
-            } else {
-                for k in keys(reg["packages"]) {
-                    if key == "" {
-                        make cand = reg["packages"][k]
-                        if str(cand["import"]) == name {
-                            key = str(k)
-                            entry = cand
-                        }
-                    }
-                }
-            }
-        } else if len(imp) > 0 {
-            for k in keys(reg["packages"]) {
-                if key == "" {
-                    make cand = reg["packages"][k]
-                    if str(cand["import"]) == imp {
-                        key = str(k)
-                        entry = cand
-                    }
-                }
-            }
-        } else {
-            throw "缺少 name 或 import"
-        }
-        if entry == nil {
-            throw "未安装: " + name + imp
-        }
-        make targetImport = str(entry["import"])
-        if !validName(targetImport) {
-            throw "已安装登记中的 import 不合法: " + targetImport
-        }
-        make dest = fs.join(destBase, targetImport)
-        if fs.abs(fs.dir(dest)) != fs.abs(destBase) {
-            throw "安装路径越界: " + targetImport
-        }
-        if fs.exists(dest) {
-            fs.remove(dest, true)
-        }
-        reg["packages"].remove(key)
-        saveRegistry(destBase, reg)
-        return apiOk({
-            "ok": true,
-            "removed": {"name": key, "import": targetImport, "version": textField(entry, "version")}
-        })
+        return apiOk(uninstallPackage(name, imp, packagesDir()))
     } catch (e) {
         return apiErr(500, str(e))
     }
@@ -1609,12 +1891,53 @@ server.postx("/api/uninstall", fn(ctx) {
 
 // ── 启动 ──────────────────────────────────────────────────
 
-make port = DEFAULT_PORT
-make portText = os.getenv("CHM_STORE_PORT")
-if len(portText) > 0 {
-    port = int(portText)
+make argv = cliArgs()
+if len(argv) > 0 {
+    make opts = parseCli(argv)
+    make rest = opts["rest"]
+    if len(rest) == 0 {
+        throw "缺少命令（用 chm-store --help 查看用法）"
+    }
+    make cmd = str(rest[0])
+    if cmd == "--version" || cmd == "-v" {
+        print("chm-store " + APP_VERSION)
+    } else if cmd == "--help" || cmd == "-h" || cmd == "help" {
+        cliHelp()
+    } else if cmd == "list" {
+        cmdList(str(opts["packages"]))
+    } else if cmd == "search" {
+        make q = ""
+        if len(rest) > 1 {
+            q = str(rest[1])
+        }
+        cmdSearch(str(opts["repo"]), q)
+    } else if cmd == "install" {
+        if len(rest) < 2 {
+            throw "缺少安装目标（包名或 .chm 文件）"
+        }
+        cmdInstall(str(rest[1]), str(opts["repo"]), str(opts["packages"]))
+    } else if cmd == "update" {
+        make target = ""
+        if len(rest) > 1 {
+            target = str(rest[1])
+        }
+        cmdUpdate(target, str(opts["repo"]), str(opts["packages"]))
+    } else if cmd == "uninstall" {
+        if len(rest) < 2 {
+            throw "缺少要卸载的包名或导入名"
+        }
+        cmdUninstall(str(rest[1]), str(opts["packages"]))
+    } else {
+        throw "unknown command: " + cmd + " (run 'chm-store --help')"
+    }
+} else {
+    make port = DEFAULT_PORT
+    make portText = os.getenv("CHM_STORE_PORT")
+    if len(portText) > 0 {
+        port = int(portText)
+    }
+    make uiDir = envText("CHM_STORE_UI", "ui")
+    print("chm-store " + APP_VERSION)
+    print("打开 http://localhost:" + str(port))
+    server.serve(port, uiDir)
 }
-make uiDir = envText("CHM_STORE_UI", "ui")
-print("chm-store " + APP_VERSION)
-print("打开 http://localhost:" + str(port))
-server.serve(port, uiDir)

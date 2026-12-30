@@ -5,7 +5,7 @@
 // Run from the chm-store directory:
 //   node tests/smoke.mjs
 //   CHM_STORE_MODE=interpreter node tests/smoke.mjs
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,6 +20,7 @@ const base = `http://127.0.0.1:${port}`;
 const tmpRoot = path.join(root, "tests", "tmp-" + mode);
 const repoDir = path.join(tmpRoot, "repo");
 const packagesDir = path.join(tmpRoot, "packages");
+const cliPackagesDir = path.join(tmpRoot, "cli-packages");
 
 if (mode === "cbe" && !fs.existsSync(exe)) {
   console.error(`missing executable: ${exe} (run: chpp cbe chm-store.chpp -o chm-store.exe)`);
@@ -144,6 +145,22 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function quoteArg(s) {
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(s)) return s;
+  return '"' + String(s).replace(/"/g, '\\"') + '"';
+}
+function runCli(args) {
+  const cliEnv = {
+    ...process.env,
+    CHM_STORE_REPO: repoDir,
+    CHMM_PACKAGES_DIR: cliPackagesDir,
+  };
+  if (mode === "interpreter") {
+    cliEnv.CHM_STORE_ARGS = args.map(quoteArg).join(" ");
+    return spawnSync(chpp, ["run", path.join(root, "chm-store.chpp")], { cwd: root, env: cliEnv, encoding: "utf8" });
+  }
+  return spawnSync(exe, args, { cwd: root, env: cliEnv, encoding: "utf8" });
+}
 
 fs.rmSync(tmpRoot, { recursive: true, force: true });
 fs.mkdirSync(repoDir, { recursive: true });
@@ -240,7 +257,7 @@ async function post(route, payload) {
 try {
   const health = await waitForServer();
   assert(health.ok && health.app === "chm-store", "health check failed: " + JSON.stringify(health));
-  assert(health.version === "0.2.0", "version mismatch: " + health.version);
+  assert(health.version === "0.3.0", "version mismatch: " + health.version);
   assert(path.resolve(health.repo) === path.resolve(repoDir), "health repo mismatch: " + health.repo);
 
   const page = await (await fetch(base + "/")).text();
@@ -418,7 +435,34 @@ try {
   const badJson = await fetch(base + "/api/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" });
   assert(badJson.status === 400, "malformed JSON should return 400");
 
-  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/errors`);
+  // CLI one-shot commands (separate packages dir, same repo fixtures).
+  fs.mkdirSync(cliPackagesDir, { recursive: true });
+  const cliVersion = runCli(["--version"]);
+  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.3.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
+  const cliHelp = runCli(["--help"]);
+  assert(cliHelp.status === 0 && (cliHelp.stdout || "").includes("用法:") && (cliHelp.stdout || "").includes("uninstall"), "CLI --help failed: " + JSON.stringify(cliHelp));
+  const cliEmpty = runCli(["--packages", cliPackagesDir, "list"]);
+  assert(cliEmpty.status === 0 && (cliEmpty.stdout || "").includes("未安装任何包"), "CLI list empty failed: " + JSON.stringify(cliEmpty));
+  const cliSearch = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "search", "alpha"]);
+  assert(cliSearch.status === 0 && (cliSearch.stdout || "").includes("alpha 0.3.0") && (cliSearch.stdout || "").includes("找到 1 个包"), "CLI search failed: " + JSON.stringify(cliSearch));
+  const cliInstall = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "install", "alpha"]);
+  assert(cliInstall.status === 0 && (cliInstall.stdout || "").includes("已安装 alpha 0.3.0") && (cliInstall.stdout || "").includes("同时安装依赖: beta"), "CLI install alpha failed: " + JSON.stringify(cliInstall));
+  assert(fs.existsSync(path.join(cliPackagesDir, "alpha", "chm.json")) && fs.existsSync(path.join(cliPackagesDir, "beta", "index.chpp")), "CLI install did not extract dependency files");
+  const cliList = runCli(["--packages", cliPackagesDir, "list"]);
+  assert(cliList.status === 0 && (cliList.stdout || "").includes("alpha") && (cliList.stdout || "").includes("beta"), "CLI list failed: " + JSON.stringify(cliList));
+  const cliUpdate = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "update", "alpha"]);
+  assert(cliUpdate.status === 0 && (cliUpdate.stdout || "").includes("已是最新版本"), "CLI update up-to-date failed: " + JSON.stringify(cliUpdate));
+  const cliUninstall = runCli(["--packages", cliPackagesDir, "uninstall", "alpha"]);
+  assert(cliUninstall.status === 0 && (cliUninstall.stdout || "").includes("已卸载 alpha 0.3.0"), "CLI uninstall failed: " + JSON.stringify(cliUninstall));
+  assert(!fs.existsSync(path.join(cliPackagesDir, "alpha")), "CLI uninstall did not remove alpha");
+  const cliDirect = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "install", path.join(repoDir, gamma.file)]);
+  assert(cliDirect.status === 0 && (cliDirect.stdout || "").includes("已安装 gamma 1.0.0"), "CLI direct file install failed: " + JSON.stringify(cliDirect));
+  const cliBad = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "install", "nope"]);
+  assert(cliBad.status !== 0, "CLI unknown package should fail: " + JSON.stringify(cliBad));
+  const cliBadUpdate = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "update", "not-installed"]);
+  assert(cliBadUpdate.status !== 0, "CLI update of missing package should fail: " + JSON.stringify(cliBadUpdate));
+
+  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/errors/cli`);
   console.log("repo=" + repoDir + " packages=" + packagesDir);
 } catch (err) {
   console.error("FAIL chm-store smoke [" + mode + "]: " + err.message);
