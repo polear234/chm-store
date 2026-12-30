@@ -265,6 +265,7 @@ try {
   assert(page.includes("LOCAL PACKAGE STORE"), "UI marker missing");
 
   // Version constraint checker: same matrix as chmm's TestVersionSatisfies.
+  // 两边要是有一边改了，这个矩阵和 chmm 的测试都得跟着改，不然线上迟早分叉。
   const constraintCases = [
     ["1.2.3", "*", true],
     ["1.2.3", "", true],

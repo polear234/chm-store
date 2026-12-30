@@ -753,6 +753,7 @@ async function loadPackages(keepMessage) {
   const url = "/api/packages";
   $("listHint").textContent = "读取中…";
   try {
+    // 别改回 GET ?q=，CBE 的 server 不剥查询串，路由会匹配不上（试过了，真的）。
     const data = await api(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

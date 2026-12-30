@@ -12,6 +12,9 @@
 //   CHM_STORE_UI          UI 目录，默认 ui
 //   CHM_STORE_REPO        仓库目录，默认 repo（也支持请求里的 repo 参数）
 //   CHMM_PACKAGES_DIR     安装目录，默认 ~/.chronos/packages
+//
+// 注册表格式是照 chmm 抄的，.chmm-registry.json 里的字段名别乱改，
+// 不然 chpp 自己装的包这里看不见，装完还以为丢了呢。
 
 import "server"
 import "json"
@@ -24,7 +27,9 @@ const APP_VERSION = "0.3.0"
 const DEFAULT_PORT = 8790
 const MAX_ARCHIVE_BYTES = 67108864
 
-// ── CLI 参数读取（Windows 用 FFI 读取 GetCommandLineA；Unix 读 /proc/self/cmdline） ──
+// ── CLI 参数读取 ─────────────────────────────────────────────
+// 又一套 GetCommandLineA，抄的 FindFast。解释器下 chpp run 不吃额外参数，
+// 只能靠 CHM_STORE_ARGS；CBE 产物才走真正的命令行。
 
 fn bytesToText(bytes) {
     make digits = "0123456789abcdef"
@@ -629,6 +634,8 @@ fn validateDir(dir) {
 }
 
 // ── 读取 .chm 归档 ─────────────────────────────────────────
+// 只认 ZIP store。中央目录先扫一遍，真正拿数据时才校验 CRC——
+// 想提前发现坏包就得多读一次，算了，安装时再炸也能接受。
 
 fn readArchive(path) {
     if type(path) != "STRING" || len(str(path)) == 0 {
@@ -713,6 +720,7 @@ fn entryData(bytes, e) {
     if e["compressed"] != e["size"] {
         throw "ZIP 条目压缩大小与原始大小不一致: " + name
     }
+    // 本地文件头的 name/extra 长度不一定跟中央目录一样，得读本地头自己的。
     make local = e["local"]
     if local + 30 > len(bytes) || u32(bytes, local) != 67324752 {
         throw "ZIP 本地文件头损坏: " + name
@@ -982,7 +990,8 @@ fn splitFields(s) {
 }
 
 // 与 chmm 的 versionSatisfies 对齐：* / 精确版本 / != >= <= > < = / ^ / ~，
-// 空格分隔为「与」，|| 分隔为「或」。
+// 空格分隔为「与」，|| 分隔为「或」。没有预发布标签那套东西，chmm 不支持，
+// 这里也不支持——别自己加，两边行为会打架。
 fn versionSatisfies(version, constraint) {
     make c = str(constraint).trim()
     if len(c) == 0 || c == "*" {
@@ -1182,6 +1191,8 @@ fn installArchive(chmPath, destBase, sourceType) {
             throw "import 名称 " + imp + " 已被包 " + str(other["name"]) + " 占用"
         }
     }
+    // 先解到 staging 再 rename，失败就把旧包换回去。别直接往 dest 里写，
+    // 写一半断电的话用户的包就废了；虽然这代码离断电安全还差得远，至少别更糟。
     make staging = fs.join(destBase, ".chm-store-staging-" + imp)
     if fs.exists(staging) {
         fs.remove(staging, true)
@@ -1476,6 +1487,8 @@ fn updatePackages(name, repoDir, destBase) {
     make updated = []
     make skipped = []
     make errors = []
+    // 这里故意不用 continue：CBE 里循环里的 continue/break 会跳过后面的语句
+    // （尤其包在 try 里时），吃过大亏。if/else 丑点，但至少行为一致。
     for n in targets {
         try {
             make inst = reg["packages"][n]
@@ -1621,6 +1634,7 @@ fn cmdSearch(repoDir, q) {
 }
 
 fn endsWithText(s, suffix) {
+    // Chronospp 字符串没有 endsWith，这个函数就是为了别在命令行里到处写切片。
     make text = str(s)
     make suf = str(suffix)
     if len(text) < len(suf) {
@@ -1780,7 +1794,8 @@ server.getx("/api/packages", fn(ctx) {
     }
 })
 
-// CBE 的 server 模块目前不把查询串从路由匹配里剥掉；界面统一用 POST 传 repo/q。
+// CBE 的 server 模块不会把查询串从路由匹配里剥掉，试过 GET /api/packages?q=x，
+// 匹配不上直接空 body。界面和测试统一走 POST；别再想着换回 GET 了。
 server.postx("/api/packages", fn(ctx) {
     make body = parseBody(ctx)
     if body == nil {
