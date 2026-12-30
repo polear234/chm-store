@@ -15,6 +15,7 @@ env:
   APP_TITLE: Chronospp Chm Store
   UI_ENV: "CHM_STORE_UI"
   MODE_ENV: CHM_STORE_MODE
+  CHPP_NO_CHMM_AUTOINSTALL: "1"
 
 jobs:
   windows:
