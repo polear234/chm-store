@@ -47,6 +47,14 @@ curl -X POST http://localhost:8787/api/index \
 
 也可以只把 `.chm` 文件放进目录，不生成 `index.json`，chm-store 会直接扫描。
 
+### 安装包（Releases）
+
+每个版本同时发布：
+
+- Windows：`chm-store-<版本>-windows-amd64.msi`（安装到 `Program Files\Chronospp Chm Store`，自动把安装目录加入系统 PATH）、portable `.zip` 与独立 `chm-store.exe`。
+- Linux：`chm-store_<版本>_amd64.deb` / `_arm64.deb`（wrapper 安装到 `/usr/local/bin/chm-store`，二进制在 `/usr/local/lib/chm-store`，UI 在 `/usr/share/chm-store/ui`）与 linux `.tar.gz`；`chm-store` 命令直接在 PATH 中。
+- 发布由 GitHub Actions 在 tag 推送时构建，并在 Windows/Linux 上分别跑 CBE 与解释器 smoke。
+
 ## 命令行
 
 不带参数运行会启动 Web 服务；带子命令时执行一次性 CLI 操作：

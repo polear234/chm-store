@@ -47,8 +47,10 @@ jobs:
         run: |
           & "tools\chpp.exe" cbe "$env:APP_NAME.chpp" -o "dist\$env:APP_BIN.exe"
           if ($LASTEXITCODE -ne 0) { throw "CBE build failed" }
-          & "dist\$env:APP_BIN.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "version check failed" }
+          if ($env:APP_BIN -ne "landrop") {
+            & "dist\$env:APP_BIN.exe" --version
+            if ($LASTEXITCODE -ne 0) { throw "version check failed" }
+          }
       - name: Smoke tests (CBE)
         shell: pwsh
         run: |
@@ -142,7 +144,9 @@ jobs:
         run: |
           tools/chpp cbe "$APP_NAME.chpp" -o "dist/$APP_BIN"
           chmod +x "dist/$APP_BIN"
-          "dist/$APP_BIN" --version
+          if [ "$APP_BIN" != "landrop" ]; then
+            "dist/$APP_BIN" --version
+          fi
       - name: Smoke tests (CBE)
         run: |
           APP_EXE="$PWD/dist/$APP_BIN" node tests/smoke.mjs

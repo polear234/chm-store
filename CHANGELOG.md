@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- 发布流水线：新增 GitHub Actions Release 工作流，tag 推送时构建 Windows amd64 可执行文件与 MSI（安装到 Program Files，自动把安装目录加入系统 PATH）、Linux amd64/arm64 二进制、deb（wrapper 安装到 `/usr/local/bin/chm-store`，UI 在 `/usr/share/chm-store/ui`）与 tar.gz；Windows/Linux 均运行 CBE 与解释器 smoke。
 - 新增命令行参数入口：`chm-store.exe --version` / `--help`、`list`、`search [关键词]`、`install <包名|文件.chm>`、`update [包名]`、`uninstall <包名|导入名>`；不带参数时仍启动本地 Web 服务。
 - 新增全局选项 `--repo <目录>` 与 `--packages <目录>`，临时覆盖仓库和安装目录；解释器下可用 `CHM_STORE_ARGS` 传入参数。
 - Windows 下通过 FFI 读取 `GetCommandLineA`，Unix 下读取 `/proc/self/cmdline`，与 TinyGit 的参数读取方式一致。
