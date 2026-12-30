@@ -15,13 +15,17 @@
             <Environment Id="PathEnv" Name="PATH" Value="[INSTALLDIR]" Permanent="no" Part="last" Action="set" System="yes" />
           <Environment Id="UiEnv" Name="CHM_STORE_UI" Value="[INSTALLDIR]ui" Permanent="no" Part="last" Action="set" System="yes" />
           </Component>
-          <Component Id="Docs" Guid="*" Win64="yes">
-        <File Id="Doc_README_md" Source="README.md" KeyPath="yes" />
-        <File Id="Doc_CHANGELOG_md" Source="CHANGELOG.md" />
-        <File Id="Doc_LICENSE" Source="LICENSE" />
+          <Component Id="Top_README_md" Guid="*" Win64="yes">
+            <File Id="F_README_md" Source="README.md" KeyPath="yes" />
+          </Component>
+          <Component Id="Top_CHANGELOG_md" Guid="*" Win64="yes">
+            <File Id="F_CHANGELOG_md" Source="CHANGELOG.md" KeyPath="yes" />
+          </Component>
+          <Component Id="Top_LICENSE" Guid="*" Win64="yes">
+            <File Id="F_LICENSE" Source="LICENSE" KeyPath="yes" />
           </Component>
 <Directory Id="D_ui" Name="ui">
-  <Component Id="C_ui" Guid="*" Win64="yes">
+  <Component Id="C_ui_index_html" Guid="*" Win64="yes">
     <File Id="F_ui_index_html" Source="ui\index.html" Name="index.html" KeyPath="yes" />
   </Component>
 </Directory>
@@ -30,8 +34,10 @@
     </Directory>
     <Feature Id="MainFeature" Title="Chronospp Chm Store" Level="1">
       <ComponentRef Id="MainExe" />
-      <ComponentRef Id="Docs" />
-      <ComponentRef Id="C_ui" />
+      <ComponentRef Id="C_ui_index_html" />
+      <ComponentRef Id="Top_README_md" />
+      <ComponentRef Id="Top_CHANGELOG_md" />
+      <ComponentRef Id="Top_LICENSE" />
     </Feature>
   </Product>
 </Wix>
