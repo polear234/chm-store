@@ -88,6 +88,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "candle failed" }
           & "$wix\light.exe" -ext WixUIExtension "-out" "dist\$env:APP_BIN-$env:VERSION-windows-amd64.msi" "obj\app.wixobj"
           if ($LASTEXITCODE -ne 0) { throw "light failed" }
+          Get-ChildItem "dist\*.wixpdb" -ErrorAction SilentlyContinue | Remove-Item -Force
       - name: Build portable ZIP
         shell: pwsh
         run: |
