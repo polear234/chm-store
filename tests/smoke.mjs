@@ -463,6 +463,27 @@ try {
   const badJson = await fetch(base + "/api/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" });
   assert(badJson.status === 400, "malformed JSON should return 400");
 
+  // History keeps at most the newest 100 entries.
+  const seeded = {
+    entries: Array.from({ length: 100 }, (_, i) => ({
+      time: i + 1,
+      action: "install",
+      name: "old-" + i,
+      import: "old-" + i,
+      version: "1.0.0",
+      from: "",
+      to: "",
+      source: "repo",
+      dependencies: [],
+    })),
+  };
+  fs.writeFileSync(path.join(packagesDir, ".chm-store-history.json"), JSON.stringify(seeded), "utf8");
+  const trimInstall = await post("/api/install", { file: path.join(repoDir, gamma.file) });
+  assert(trimInstall.ok, "history cap reinstall gamma failed: " + JSON.stringify(trimInstall));
+  const trimmedHistory = await getJson("/api/history");
+  assert(trimmedHistory.total === 100 && trimmedHistory.entries[0].name === "gamma" && trimmedHistory.entries[99].name === "old-1",
+    "history cap should keep the newest 100 entries: " + JSON.stringify({ total: trimmedHistory.total, first: trimmedHistory.entries[0], last: trimmedHistory.entries[99] }));
+
   // A corrupt history file must not break the store; it is reset to empty.
   fs.writeFileSync(path.join(packagesDir, ".chm-store-history.json"), "{not json", "utf8");
   const historyCorrupt = await getJson("/api/history");

@@ -118,7 +118,7 @@ node tests/smoke.mjs
 CHM_STORE_MODE=interpreter node tests/smoke.mjs
 ```
 
-测试会在临时目录里生成真实 ZIP store 格式的 `.chm`（alpha 依赖 beta，delta/consumer/epsilon 带版本约束，另有一个损坏文件），然后验证：健康检查、UI 静态页、约束矩阵（与 chmm 的 `TestVersionSatisfies` 对齐）、扫描仓库、索引仓库、搜索（英文/中文）、安装及依赖约束、依赖版本不满足、已安装包冲突（阻止 beta/alpha 升级）、更新单个、更新全部、按包名/导入名卸载、本地文件安装、操作历史（安装/更新/跳过/失败/卸载/本地文件、损坏文件回退）、错误路径，以及 CLI 的 `--version` / `--help` / `list` / `search` / `install` / `update` / `uninstall` / `history`（含本地文件安装与错误退出）。
+测试会在临时目录里生成真实 ZIP store 格式的 `.chm`（alpha 依赖 beta，delta/consumer/epsilon 带版本约束，另有一个损坏文件），然后验证：健康检查、UI 静态页、约束矩阵（与 chmm 的 `TestVersionSatisfies` 对齐）、扫描仓库、索引仓库、搜索（英文/中文）、安装及依赖约束、依赖版本不满足、已安装包冲突（阻止 beta/alpha 升级）、更新单个、更新全部、按包名/导入名卸载、本地文件安装、操作历史（安装/更新/跳过/失败/卸载/本地文件、100 条上限、损坏文件回退）、错误路径，以及 CLI 的 `--version` / `--help` / `list` / `search` / `install` / `update` / `uninstall` / `history`（含本地文件安装与错误退出）。
 
 UI 体检：
 
