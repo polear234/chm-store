@@ -23,9 +23,10 @@ import "os"
 import "crypto"
 import "ffi"
 
-const APP_VERSION = "0.3.0"
+const APP_VERSION = "0.4.0"
 const DEFAULT_PORT = 8790
 const MAX_ARCHIVE_BYTES = 67108864
+const MAX_HISTORY_ENTRIES = 100
 
 // ── CLI 参数读取 ─────────────────────────────────────────────
 // 又一套 GetCommandLineA，抄的 FindFast。解释器下 chpp run 不吃额外参数，
@@ -119,14 +120,16 @@ fn cliArgs() {
         return splitWinArgs(envArgs)
     }
     make raw = rawArgs()
-    if len(raw) >= 3 && raw[1] == "run" && fs.base(raw[0]).lower().contains("chpp") {
-        make out = []
-        make i = 3
-        while i < len(raw) {
-            out.push(raw[i])
-            i = i + 1
+    if len(raw) >= 3 {
+        if raw[1] == "run" && fs.base(raw[0]).lower().contains("chpp") {
+            make out = []
+            make i = 3
+            while i < len(raw) {
+                out.push(raw[i])
+                i = i + 1
+            }
+            return out
         }
-        return out
     }
     make out = []
     make i = 1
@@ -892,8 +895,10 @@ fn saveRegistry(dir, reg) {
 fn findByImport(reg, imp) {
     for name in keys(reg["packages"]) {
         make entry = reg["packages"][name]
-        if entry != nil && str(entry["import"]) == str(imp) {
-            return entry
+        if entry != nil {
+            if str(entry["import"]) == str(imp) {
+                return entry
+            }
         }
     }
     return nil
@@ -908,13 +913,110 @@ fn installedVersion(dir, name) {
     return str(entry["version"])
 }
 
+// ── 操作历史（.chm-store-history.json） ─────────────────────
+// 只记成功的显式操作：安装（含依赖列表）、更新、卸载。失败不写。
+// 依赖被顺带装上的不单独记一条，挂在顶层安装的 dependencies 里。
+
+fn historyPath(dir) {
+    return fs.join(dir, ".chm-store-history.json")
+}
+
+fn loadHistory(dir) {
+    make hist = json.parse("{\"entries\":[]}")
+    make p = historyPath(dir)
+    if fs.exists(p) && !fs.isDir(p) {
+        try {
+            make raw = fs.read(p)
+            if len(raw) > 0 {
+                make parsed = json.parse(raw)
+                if type(parsed) == "HASH" {
+                    if type(parsed["entries"]) == "ARRAY" {
+                        hist = parsed
+                    }
+                }
+            }
+        } catch (e) {
+            // 历史文件损坏就从头来，别让它拖垮安装/卸载。
+            hist = json.parse("{\"entries\":[]}")
+        }
+    }
+    if type(hist["entries"]) != "ARRAY" {
+        hist["entries"] = []
+    }
+    return hist
+}
+
+fn recordHistory(dir, action, name, importName, version, fromVersion, toVersion, source, dependencies) {
+    make hist = loadHistory(dir)
+    make deps = []
+    if type(dependencies) == "ARRAY" {
+        deps = dependencies
+    }
+    make entry = {
+        "time": now(),
+        "action": str(action),
+        "name": str(name),
+        "import": str(importName),
+        "version": str(version),
+        "from": str(fromVersion),
+        "to": str(toVersion),
+        "source": str(source),
+        "dependencies": deps
+    }
+    make entries = hist["entries"]
+    entries.push(entry)
+    while len(entries) > MAX_HISTORY_ENTRIES {
+        make next = []
+        make i = 1
+        while i < len(entries) {
+            next.push(entries[i])
+            i = i + 1
+        }
+        entries = next
+    }
+    hist["entries"] = entries
+    fs.mkdir(dir)
+    fs.write(historyPath(dir), json.pretty(hist) + "\n")
+    return entry
+}
+
+fn recordHistorySafe(dir, action, name, importName, version, fromVersion, toVersion, source, dependencies) {
+    try {
+        recordHistory(dir, action, name, importName, version, fromVersion, toVersion, source, dependencies)
+    } catch (e) {
+        // 历史只是附加信息，写不进去也不能让已经成功的安装/卸载报失败。
+    }
+}
+
+fn historyEntriesNewest(dir) {
+    make hist = loadHistory(dir)
+    make entries = hist["entries"]
+    make out = []
+    make i = len(entries) - 1
+    while i >= 0 {
+        out.push(entries[i])
+        i = i - 1
+    }
+    return out
+}
+
+fn recordInstallHistory(destBase, inst, sourceType) {
+    make deps = inst["dependencies"]
+    if type(deps) != "ARRAY" {
+        deps = []
+    }
+    recordHistorySafe(destBase, "install", str(inst["name"]), str(inst["import"]), str(inst["version"]), "", "", sourceType, deps)
+}
+
 // ── 版本比较与仓库读取 ─────────────────────────────────────
 
 fn versionParts(s) {
     make out = []
     make v = str(s).trim()
-    if len(v) > 0 && v[0] == "v" {
-        v = v[1:]
+    if len(v) > 0 {
+        if v[0] == "v" {
+            v = v[1:]
+        }
     }
     make cut = len(v)
     make i = 0
@@ -1325,9 +1427,11 @@ fn ensureRequirement(req, repoPackages, repoDir, destBase, stack, rootName) {
     make repoVersion = str(depEntry["version"])
     make cur = installedVersion(destBase, dep)
     make curOK = false
-    if len(cur) > 0 && versionSatisfies(cur, constraint) {
-        curOK = true
-    }
+        if len(cur) > 0 {
+            if versionSatisfies(cur, constraint) {
+                curOK = true
+            }
+        }
     if curOK {
         if compareVersions(repoVersion, cur) > 0 && versionSatisfies(repoVersion, constraint) {
             installPackage(dep, repoPackages, repoDir, destBase, stack, rootName)
@@ -1460,6 +1564,7 @@ fn installFromRequest(name, file, repoDir, destBase) {
             chmPath = fs.join(repoDir, file)
         }
         make res = installLocalFile(chmPath, repoDir, destBase)
+        recordInstallHistory(destBase, res, "file")
         return {"ok": true, "action": "installed", "installed": res}
     }
     if len(name) == 0 {
@@ -1467,6 +1572,7 @@ fn installFromRequest(name, file, repoDir, destBase) {
     }
     make repo = loadRepo(repoDir)
     make res = installPackage(name, repo["packages"], repoDir, destBase, [], name)
+    recordInstallHistory(destBase, res, "repo")
     return {"ok": true, "action": "installed", "installed": res}
 }
 
@@ -1515,6 +1621,14 @@ fn updatePackages(name, repoDir, destBase) {
             }
             errors.push({"name": n, "error": str(e)})
         }
+    }
+    for u in updated {
+        make after = reg["packages"][str(u["name"])]
+        make imp = ""
+        if after != nil {
+            imp = textField(after, "import")
+        }
+        recordHistorySafe(destBase, "update", str(u["name"]), imp, str(u["to"]), str(u["from"]), str(u["to"]), "repo", [])
     }
     return {"ok": true, "updated": updated, "skipped": skipped, "errors": errors}
 }
@@ -1567,6 +1681,7 @@ fn uninstallPackage(name, imp, destBase) {
     }
     reg["packages"].remove(key)
     saveRegistry(destBase, reg)
+    recordHistorySafe(destBase, "uninstall", key, targetImport, textField(entry, "version"), "", "", textField(entry, "source_type"), [])
     return {
         "ok": true,
         "removed": {"name": key, "import": targetImport, "version": textField(entry, "version")}
@@ -1585,6 +1700,7 @@ fn cliHelp() {
     print("  chm-store install <包名|文件.chm> 安装仓库包或本地文件")
     print("  chm-store update [包名]           更新全部或指定已安装包")
     print("  chm-store uninstall <包名|导入名> 卸载已安装包")
+    print("  chm-store history                 显示最近的操作历史")
     print("  chm-store --version               显示版本")
     print("  chm-store --help                  显示帮助")
     print("")
@@ -1709,6 +1825,45 @@ fn cmdUninstall(target, destBase) {
     print("已卸载 " + str(rm["name"]) + " " + str(rm["version"]) + " (import=" + str(rm["import"]) + ")")
 }
 
+fn cmdHistory(destBase) {
+    make entries = historyEntriesNewest(destBase)
+    if len(entries) == 0 {
+        print("暂无操作历史。")
+        return
+    }
+    print("最近 " + str(len(entries)) + " 条操作历史:")
+    for e in entries {
+        make action = str(e["action"])
+        make line = ""
+        if action == "install" {
+            line = "安装 " + str(e["name"]) + " " + str(e["version"])
+            make deps = e["dependencies"]
+            if type(deps) == "ARRAY" {
+                if len(deps) > 0 {
+                    make depText = ""
+                    for d in deps {
+                        if len(depText) > 0 {
+                            depText = depText + ", "
+                        }
+                        depText = depText + str(d)
+                    }
+                    line = line + " (依赖: " + depText + ")"
+                }
+            }
+            if str(e["source"]) == "file" {
+                line = line + " [本地文件]"
+            }
+        } else if action == "update" {
+            line = "更新 " + str(e["name"]) + " " + str(e["from"]) + " -> " + str(e["to"])
+        } else if action == "uninstall" {
+            line = "卸载 " + str(e["name"]) + " " + str(e["version"])
+        } else {
+            line = action + " " + str(e["name"])
+        }
+        print(line)
+    }
+}
+
 // ── HTTP API ──────────────────────────────────────────────
 
 server.getx("/api/health", fn(ctx) {
@@ -1717,7 +1872,8 @@ server.getx("/api/health", fn(ctx) {
         "app": "chm-store",
         "version": APP_VERSION,
         "repo": fs.abs(defaultRepoDir()),
-        "packages_dir": fs.abs(packagesDir())
+        "packages_dir": fs.abs(packagesDir()),
+        "history_count": len(loadHistory(packagesDir())["entries"])
     })
 })
 
@@ -1833,6 +1989,22 @@ server.getx("/api/installed", fn(ctx) {
     }
 })
 
+server.getx("/api/history", fn(ctx) {
+    try {
+        make entries = historyEntriesNewest(packagesDir())
+        return apiOk({
+            "ok": true,
+            "app": "chm-store",
+            "version": APP_VERSION,
+            "packages_dir": fs.abs(packagesDir()),
+            "total": len(entries),
+            "entries": entries
+        })
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
 server.postx("/api/constraints/check", fn(ctx) {
     make body = parseBody(ctx)
     if body == nil {
@@ -1942,6 +2114,8 @@ if len(argv) > 0 {
             throw "缺少要卸载的包名或导入名"
         }
         cmdUninstall(str(rest[1]), str(opts["packages"]))
+    } else if cmd == "history" {
+        cmdHistory(str(opts["packages"]))
     } else {
         throw "unknown command: " + cmd + " (run 'chm-store --help')"
     }

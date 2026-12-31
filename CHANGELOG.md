@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- 新增**操作历史**：成功的安装、更新、卸载会追加到 `<packages>/.chm-store-history.json`，记录时间、动作、包名、导入名、版本、更新 from/to、来源与依赖列表；最多保留 100 条（超过时丢弃最旧记录），文件损坏时按空历史回退。
+- 新增 `GET /api/history`（最新在前，返回 `total` 与 `entries`）与 `/api/health` 的 `history_count`；右侧新增“安装历史”卡片与刷新按钮，安装/更新/卸载后自动刷新，时间按本地时间显示，重启后仍保留。
+- CLI 新增 `chm-store history`，按最新在前显示安装/更新/卸载记录（含依赖与 `[本地文件]` 标记）。
+- 修复 CBE/解释器下无参数启动时 `cliArgs()` 对短参数数组的越界读取（改为嵌套判断）；同时把 `versionParts`、`findByImport` 与依赖已安装判断中依赖 `&&` 短路保护的写法改为嵌套判断，兼容当前 Chronospp 不求值短路的语义。
+- smoke 测试新增安装/更新/跳过/冲突/卸载/本地文件历史、损坏历史回退、CLI `history` 覆盖；CBE 与解释器两种模式通过；UI 体检 100/100。
+- 版本号提升到 `0.4.0`；README、ROADMAP 与根文档同步。
+
 ## 0.3.0
 
 - 发布流水线：新增 GitHub Actions Release 工作流，tag 推送时构建 Windows amd64 可执行文件与 MSI（安装到 Program Files，自动把安装目录加入系统 PATH）、Linux amd64/arm64 二进制、deb（wrapper 安装到 `/usr/local/bin/chm-store`，UI 在 `/usr/share/chm-store/ui`）与 tar.gz；Windows/Linux 均运行 CBE 与解释器 smoke。

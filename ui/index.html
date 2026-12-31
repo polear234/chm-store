@@ -404,7 +404,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
     <div class="sidebar-foot">
       本地优先<br />
       包只从你指定的仓库读取
-      <div style="margin-top: 10px; color: var(--ink-secondary);">v<span id="appVersion">0.1.0</span></div>
+      <div style="margin-top: 10px; color: var(--ink-secondary);">v<span id="appVersion">0.4.0</span></div>
     </div>
   </aside>
 
@@ -543,6 +543,21 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
               </div>
             </article>
 
+            <article class="prism-glass-card" id="historyCard">
+              <div class="prism-glass-inner card-inner">
+                <div class="card-head">
+                  <div>
+                    <div class="card-kicker">HISTORY</div>
+                    <div class="card-title">安装历史</div>
+                  </div>
+                  <button class="btn-mini pressable tap-target" id="historyRefreshBtn" type="button">刷新</button>
+                </div>
+                <div class="log-list scroll-contain" id="historyList">
+                  <div class="log-row"><span class="log-time">--:--</span><span class="log-msg">暂无安装记录</span></div>
+                </div>
+              </div>
+            </article>
+
             <article class="prism-glass-card">
               <div class="prism-glass-inner card-inner">
                 <div class="card-head">
@@ -581,7 +596,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
           <div class="help-step">
             <div class="help-step-index">02 · INSTALL</div>
             <h3>安装与依赖</h3>
-            <p>点“安装”后，chm-store 会校验包内路径、CRC32 和 chm.json，把文件解压到 ~/.chronos/packages/&lt;import&gt;，并按 requires 先安装仓库里的依赖；对象形式的版本约束（&gt;=、&lt;、^、~ 等）会一起校验，遇到已安装包冲突会拒绝升级。</p>
+            <p>点“安装”后，chm-store 会校验包内路径、CRC32 和 chm.json，把文件解压到 ~/.chronos/packages/&lt;import&gt;，并按 requires 先安装仓库里的依赖；对象形式的版本约束（&gt;=、&lt;、^、~ 等）会一起校验，遇到已安装包冲突会拒绝升级。成功的安装、更新、卸载会写入右侧“安装历史”（.chm-store-history.json，最多 100 条），重启后仍可查看。</p>
           </div>
           <div class="help-step">
             <div class="help-step-index">03 · UPDATE</div>
@@ -620,6 +635,7 @@ const state = {
   view: "store",
   packages: [],
   errors: [],
+  history: [],
   repo: "",
   packagesDir: "",
   detailSource: null,
@@ -655,6 +671,64 @@ function log(message, kind = "") {
   msg.textContent = message;
   row.append(time, msg);
   list.prepend(row);
+}
+function fmtHistoryTime(ts) {
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return "--:--";
+  const d = new Date(n * 1000);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const today = new Date();
+  if (d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate()) {
+    return hh + ":" + mm;
+  }
+  return String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") + " " + hh + ":" + mm;
+}
+function historyMessage(entry) {
+  const action = String(entry.action || "");
+  if (action === "install") {
+    let text = "安装 " + entry.name + " v" + entry.version;
+    if (Array.isArray(entry.dependencies) && entry.dependencies.length) {
+      text += "（依赖 " + entry.dependencies.join("、") + "）";
+    }
+    if (entry.source === "file") text += " · 本地文件";
+    return text;
+  }
+  if (action === "update") return "更新 " + entry.name + "：v" + entry.from + " → v" + entry.to;
+  if (action === "uninstall") return "卸载 " + entry.name + " v" + entry.version;
+  return action + " " + entry.name;
+}
+function renderHistory() {
+  const list = $("historyList");
+  if (!list) return;
+  if (!state.history.length) {
+    list.innerHTML = '<div class="log-row"><span class="log-time">--:--</span><span class="log-msg">暂无安装记录</span></div>';
+    return;
+  }
+  list.innerHTML = "";
+  for (const entry of state.history) {
+    const row = document.createElement("div");
+    row.className = "log-row";
+    const time = document.createElement("span");
+    time.className = "log-time";
+    time.textContent = fmtHistoryTime(entry.time);
+    const msg = document.createElement("span");
+    msg.className = "log-msg";
+    msg.textContent = historyMessage(entry);
+    row.append(time, msg);
+    list.appendChild(row);
+  }
+}
+async function loadHistory() {
+  try {
+    const data = await api("/api/history");
+    state.history = Array.isArray(data.entries) ? data.entries : [];
+    renderHistory();
+  } catch (err) {
+    state.history = [];
+    renderHistory();
+    log("读取安装历史失败：" + err.message, "error");
+  }
 }
 function banner(kind, text) {
   const el = $("resultBanner");
@@ -944,6 +1018,7 @@ async function runAction(action, pkg, button) {
     markDone(pkg.name);
     state.busy = false;
     await loadPackages(true);
+    await loadHistory();
     if (state.detailPkg && state.detailPkg.name === pkg.name) {
       const fresh = state.packages.find((p) => p.name === pkg.name);
       if (fresh) {
@@ -982,6 +1057,7 @@ async function updateAll() {
     if (data.updated.length) markDone("全部更新");
     state.busy = false;
     await loadPackages(true);
+    await loadHistory();
   } catch (err) {
     banner("error", "更新失败：" + err.message);
     log("更新失败：" + err.message, "error");
@@ -1036,8 +1112,9 @@ function init() {
   initTheme();
   initNav();
   initSplash();
-  $("refreshBtn").addEventListener("click", () => loadPackages());
+  $("refreshBtn").addEventListener("click", () => { loadPackages(); loadHistory(); });
   $("openRepoBtn").addEventListener("click", () => loadPackages());
+  $("historyRefreshBtn").addEventListener("click", () => loadHistory());
   $("updateAllBtn").addEventListener("click", updateAll);
   $("detailClose").addEventListener("click", closeDetail);
   $("detailActions").addEventListener("click", (ev) => {
@@ -1053,7 +1130,7 @@ function init() {
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && $("detailShell").classList.contains("is-open")) closeDetail();
   });
-  loadHealth().then(() => loadPackages());
+  loadHealth().then(() => { loadHistory(); loadPackages(); });
 }
 init();
 </script>

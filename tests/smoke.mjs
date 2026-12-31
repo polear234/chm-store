@@ -257,12 +257,17 @@ async function post(route, payload) {
 try {
   const health = await waitForServer();
   assert(health.ok && health.app === "chm-store", "health check failed: " + JSON.stringify(health));
-  assert(health.version === "0.3.0", "version mismatch: " + health.version);
+  assert(health.version === "0.4.0", "version mismatch: " + health.version);
   assert(path.resolve(health.repo) === path.resolve(repoDir), "health repo mismatch: " + health.repo);
+  assert(health.history_count === 0, "fresh packages dir should have no history: " + health.history_count);
 
   const page = await (await fetch(base + "/")).text();
   assert(page.includes("<title>Chm Store"), "UI page not served");
   assert(page.includes("LOCAL PACKAGE STORE"), "UI marker missing");
+  assert(page.includes("安装历史") && page.includes("historyList"), "UI history card missing");
+
+  const emptyHistory = await getJson("/api/history");
+  assert(emptyHistory.ok && emptyHistory.total === 0 && emptyHistory.entries.length === 0, "fresh history should be empty: " + JSON.stringify(emptyHistory));
 
   // Version constraint checker: same matrix as chmm's TestVersionSatisfies.
   // 两边要是有一边改了，这个矩阵和 chmm 的测试都得跟着改，不然线上迟早分叉。
@@ -337,6 +342,14 @@ try {
   assert(registry1.packages.beta && registry1.packages.beta.import === "beta", "beta registry missing");
   assert(registry1.packages.alpha.source_type === "file", "registry source_type mismatch");
 
+  const historyAfterInstall = await getJson("/api/history");
+  assert(historyAfterInstall.ok && historyAfterInstall.total === 1, "install should write one history entry: " + JSON.stringify(historyAfterInstall));
+  const installEntry = historyAfterInstall.entries[0];
+  assert(installEntry.action === "install" && installEntry.name === "alpha" && installEntry.version === "0.1.0", "install history fields mismatch: " + JSON.stringify(installEntry));
+  assert(Array.isArray(installEntry.dependencies) && installEntry.dependencies.length === 1 && installEntry.dependencies[0] === "beta", "install history dependencies missing: " + JSON.stringify(installEntry));
+  assert(typeof installEntry.time === "number" && installEntry.time > 0, "install history time missing: " + JSON.stringify(installEntry));
+  assert(fs.existsSync(path.join(packagesDir, ".chm-store-history.json")), "history file not written");
+
   const installedList = await getJson("/api/installed");
   assert(installedList.ok && installedList.packages.length === 2, "installed list should have 2 packages");
 
@@ -360,6 +373,10 @@ try {
   assert(updated.ok && updated.updated.length === 1, "update alpha failed: " + JSON.stringify(updated));
   assert(updated.updated[0].from === "0.1.0" && updated.updated[0].to === "0.2.0", "update from/to mismatch");
   assert(fs.readFileSync(path.join(packagesDir, "alpha", "index.chpp"), "utf8").includes('"0.2.0"'), "alpha files not replaced");
+
+  const historyAfterUpdate = await getJson("/api/history");
+  assert(historyAfterUpdate.ok && historyAfterUpdate.total === 2, "update should append one history entry: " + JSON.stringify(historyAfterUpdate));
+  assert(historyAfterUpdate.entries[0].action === "update" && historyAfterUpdate.entries[0].name === "alpha" && historyAfterUpdate.entries[0].from === "0.1.0" && historyAfterUpdate.entries[0].to === "0.2.0", "update history fields mismatch: " + JSON.stringify(historyAfterUpdate.entries[0]));
   const registry2 = JSON.parse(fs.readFileSync(path.join(packagesDir, ".chmm-registry.json"), "utf8"));
   assert(registry2.packages.alpha.version === "0.2.0", "alpha registry not updated");
 
@@ -367,6 +384,8 @@ try {
   assert(upToDate.ok && upToDate.updated.length === 0 && upToDate.skipped.length === 1, "already up-to-date should skip");
   const updateAll = await post("/api/update", {});
   assert(updateAll.ok && updateAll.updated.length === 0 && updateAll.errors.length === 0, "update all should be clean");
+  const historyAfterNoop = await getJson("/api/history");
+  assert(historyAfterNoop.total === 2, "skipped updates should not add history: " + historyAfterNoop.total);
 
   // Version constraints on real installs: delta's range is satisfied by beta 0.2.0.
   const installDelta = await post("/api/install", { name: "delta" });
@@ -377,6 +396,8 @@ try {
   const epsilonTry = await post("/api/install", { name: "epsilon" });
   assert(epsilonTry.ok === false && /依赖版本不满足/.test(epsilonTry.error || ""), "epsilon should fail constraint check: " + JSON.stringify(epsilonTry));
   assert(!fs.existsSync(path.join(packagesDir, "epsilon")), "epsilon must not be installed");
+  const historyAfterDelta = await getJson("/api/history");
+  assert(historyAfterDelta.total === 4, "delta/consumer installs should add two history entries: " + historyAfterDelta.total);
   const installedAfterConstraints = await getJson("/api/installed");
   assert(installedAfterConstraints.packages.length === 4, "alpha/beta/delta/consumer should be installed");
 
@@ -402,11 +423,15 @@ try {
   const updateAllConflict = await post("/api/update", {});
   assert(updateAllConflict.ok && updateAllConflict.updated.length === 0 && updateAllConflict.errors.length >= 1, "update all should report conflicts: " + JSON.stringify(updateAllConflict));
   assert(updateAllConflict.errors.some((e) => /依赖冲突/.test(e.error || "")), "update all errors should mention dependency conflict");
+  const historyAfterConflict = await getJson("/api/history");
+  assert(historyAfterConflict.total === 4, "failed conflict updates should not add history: " + historyAfterConflict.total);
 
   // Uninstall alpha by name, then beta by import.
   const removeAlpha = await post("/api/uninstall", { name: "alpha" });
   assert(removeAlpha.ok && removeAlpha.removed.import === "alpha", "uninstall alpha failed: " + JSON.stringify(removeAlpha));
   assert(!fs.existsSync(path.join(packagesDir, "alpha")), "alpha dir still exists");
+  const historyAfterUninstall = await getJson("/api/history");
+  assert(historyAfterUninstall.total === 5 && historyAfterUninstall.entries[0].action === "uninstall" && historyAfterUninstall.entries[0].name === "alpha" && historyAfterUninstall.entries[0].version === "0.2.0", "uninstall history mismatch: " + JSON.stringify(historyAfterUninstall.entries[0]));
   const afterRemove = await getJson("/api/installed");
   assert(afterRemove.packages.length === 3, "beta/delta/consumer should remain installed");
   const removeDelta = await post("/api/uninstall", { name: "delta" });
@@ -425,6 +450,8 @@ try {
   const direct = await post("/api/install", { file: path.join(repoDir, gamma.file) });
   assert(direct.ok && direct.installed.name === "gamma" && direct.installed.version === "1.0.0", "direct file install failed: " + JSON.stringify(direct));
   assert(fs.existsSync(path.join(packagesDir, "gamma", "index.chpp")), "gamma not extracted");
+  const historyAfterDirect = await getJson("/api/history");
+  assert(historyAfterDirect.total === 9 && historyAfterDirect.entries[0].action === "install" && historyAfterDirect.entries[0].name === "gamma" && historyAfterDirect.entries[0].source === "file", "direct file install history mismatch: " + JSON.stringify(historyAfterDirect.entries[0]));
 
   // Error paths.
   const missing = await post("/api/install", { name: "nope" });
@@ -436,19 +463,28 @@ try {
   const badJson = await fetch(base + "/api/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" });
   assert(badJson.status === 400, "malformed JSON should return 400");
 
+  // A corrupt history file must not break the store; it is reset to empty.
+  fs.writeFileSync(path.join(packagesDir, ".chm-store-history.json"), "{not json", "utf8");
+  const historyCorrupt = await getJson("/api/history");
+  assert(historyCorrupt.ok && historyCorrupt.total === 0, "corrupt history should reset to empty: " + JSON.stringify(historyCorrupt));
+
   // CLI one-shot commands (separate packages dir, same repo fixtures).
   fs.mkdirSync(cliPackagesDir, { recursive: true });
   const cliVersion = runCli(["--version"]);
-  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.3.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
+  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.4.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
   const cliHelp = runCli(["--help"]);
-  assert(cliHelp.status === 0 && (cliHelp.stdout || "").includes("用法:") && (cliHelp.stdout || "").includes("uninstall"), "CLI --help failed: " + JSON.stringify(cliHelp));
+  assert(cliHelp.status === 0 && (cliHelp.stdout || "").includes("用法:") && (cliHelp.stdout || "").includes("uninstall") && (cliHelp.stdout || "").includes("history"), "CLI --help failed: " + JSON.stringify(cliHelp));
   const cliEmpty = runCli(["--packages", cliPackagesDir, "list"]);
   assert(cliEmpty.status === 0 && (cliEmpty.stdout || "").includes("未安装任何包"), "CLI list empty failed: " + JSON.stringify(cliEmpty));
+  const cliHistoryEmpty = runCli(["--packages", cliPackagesDir, "history"]);
+  assert(cliHistoryEmpty.status === 0 && (cliHistoryEmpty.stdout || "").includes("暂无操作历史"), "CLI history empty failed: " + JSON.stringify(cliHistoryEmpty));
   const cliSearch = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "search", "alpha"]);
   assert(cliSearch.status === 0 && (cliSearch.stdout || "").includes("alpha 0.3.0") && (cliSearch.stdout || "").includes("找到 1 个包"), "CLI search failed: " + JSON.stringify(cliSearch));
   const cliInstall = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "install", "alpha"]);
   assert(cliInstall.status === 0 && (cliInstall.stdout || "").includes("已安装 alpha 0.3.0") && (cliInstall.stdout || "").includes("同时安装依赖: beta"), "CLI install alpha failed: " + JSON.stringify(cliInstall));
   assert(fs.existsSync(path.join(cliPackagesDir, "alpha", "chm.json")) && fs.existsSync(path.join(cliPackagesDir, "beta", "index.chpp")), "CLI install did not extract dependency files");
+  const cliHistoryInstall = runCli(["--packages", cliPackagesDir, "history"]);
+  assert(cliHistoryInstall.status === 0 && (cliHistoryInstall.stdout || "").includes("安装 alpha 0.3.0") && (cliHistoryInstall.stdout || "").includes("依赖: beta"), "CLI history after install failed: " + JSON.stringify(cliHistoryInstall));
   const cliList = runCli(["--packages", cliPackagesDir, "list"]);
   assert(cliList.status === 0 && (cliList.stdout || "").includes("alpha") && (cliList.stdout || "").includes("beta"), "CLI list failed: " + JSON.stringify(cliList));
   const cliUpdate = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "update", "alpha"]);
@@ -456,14 +492,19 @@ try {
   const cliUninstall = runCli(["--packages", cliPackagesDir, "uninstall", "alpha"]);
   assert(cliUninstall.status === 0 && (cliUninstall.stdout || "").includes("已卸载 alpha 0.3.0"), "CLI uninstall failed: " + JSON.stringify(cliUninstall));
   assert(!fs.existsSync(path.join(cliPackagesDir, "alpha")), "CLI uninstall did not remove alpha");
+  const cliHistoryUninstall = runCli(["--packages", cliPackagesDir, "history"]);
+  assert(cliHistoryUninstall.status === 0 && (cliHistoryUninstall.stdout || "").includes("卸载 alpha 0.3.0") && (cliHistoryUninstall.stdout || "").includes("安装 alpha 0.3.0"), "CLI history after uninstall failed: " + JSON.stringify(cliHistoryUninstall));
   const cliDirect = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "install", path.join(repoDir, gamma.file)]);
   assert(cliDirect.status === 0 && (cliDirect.stdout || "").includes("已安装 gamma 1.0.0"), "CLI direct file install failed: " + JSON.stringify(cliDirect));
+  const cliHistoryDirect = runCli(["--packages", cliPackagesDir, "history"]);
+  assert(cliHistoryDirect.status === 0 && (cliHistoryDirect.stdout || "").includes("安装 gamma 1.0.0") && (cliHistoryDirect.stdout || "").includes("[本地文件]"), "CLI history after direct file install failed: " + JSON.stringify(cliHistoryDirect));
+  assert(fs.existsSync(path.join(cliPackagesDir, ".chm-store-history.json")), "CLI history file not written");
   const cliBad = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "install", "nope"]);
   assert(cliBad.status !== 0, "CLI unknown package should fail: " + JSON.stringify(cliBad));
   const cliBadUpdate = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "update", "not-installed"]);
   assert(cliBadUpdate.status !== 0, "CLI update of missing package should fail: " + JSON.stringify(cliBadUpdate));
 
-  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/errors/cli`);
+  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
   console.log("repo=" + repoDir + " packages=" + packagesDir);
 } catch (err) {
   console.error("FAIL chm-store smoke [" + mode + "]: " + err.message);

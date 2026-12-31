@@ -24,6 +24,12 @@
 - [x] `--repo` / `--packages` 临时覆盖，以及解释器 `CHM_STORE_ARGS`
 - [x] CLI 与 HTTP API 共用安装/更新/卸载实现，smoke 覆盖两种模式
 
+## 已完成（0.4.0）
+
+- [x] 操作历史持久化（`.chm-store-history.json`，安装/更新/卸载，最多 100 条，损坏回退）
+- [x] `GET /api/history`、`/api/health` 的 `history_count`、UI“安装历史”卡片与刷新
+- [x] CLI `history` 命令与两种运行模式的 smoke 覆盖
+
 ## 下一步
 
 - [ ] 从 GitHub 仓库/URL 拉取 `.chm` 与仓库索引
@@ -31,4 +37,4 @@
 - [ ] 压缩（deflate）`.chm` 条目支持
 - [ ] 包签名与 SHA256SUMS 校验
 - [ ] 原生窗口壳
-- [ ] UI 细节增强：更新日志、依赖图、安装历史
+- [ ] UI 细节增强：更新日志、依赖图
