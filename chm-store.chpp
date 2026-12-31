@@ -23,7 +23,7 @@ import "os"
 import "crypto"
 import "ffi"
 
-const APP_VERSION = "0.4.0"
+const APP_VERSION = "0.5.0"
 const DEFAULT_PORT = 8790
 const MAX_ARCHIVE_BYTES = 67108864
 const MAX_HISTORY_ENTRIES = 100
@@ -1006,6 +1006,170 @@ fn recordInstallHistory(destBase, inst, sourceType) {
         deps = []
     }
     recordHistorySafe(destBase, "install", str(inst["name"]), str(inst["import"]), str(inst["version"]), "", "", sourceType, deps)
+}
+
+fn historyEntriesActionNewest(dir, action) {
+    make hist = loadHistory(dir)
+    make entries = hist["entries"]
+    make out = []
+    make i = len(entries) - 1
+    while i >= 0 {
+        make e = entries[i]
+        if type(e) == "HASH" {
+            if str(e["action"]) == str(action) {
+                out.push(e)
+            }
+        }
+        i = i - 1
+    }
+    return out
+}
+
+// ── 依赖图（仓库当前版本 + 已安装包） ──────────────────────
+
+fn graphEdge(sourceName, req, repoPackages, installedMap) {
+    make dep = str(req["name"])
+    make constraint = str(req["constraint"])
+    make repoEntry = findRepoPackage(repoPackages, dep)
+    make repoVersion = ""
+    if repoEntry != nil {
+        repoVersion = str(repoEntry["version"])
+    }
+    make instEntry = installedMap[dep]
+    make installedVersion = ""
+    if instEntry != nil {
+        installedVersion = str(instEntry["version"])
+    }
+    make installed = len(installedVersion) > 0
+    make status = "missing"
+    if installed {
+        if versionSatisfies(installedVersion, constraint) {
+            status = "satisfied"
+        } else {
+            status = "unsatisfied"
+        }
+    } else {
+        if repoEntry != nil {
+            if versionSatisfies(repoVersion, constraint) {
+                status = "available"
+            } else {
+                status = "incompatible"
+            }
+        }
+    }
+    return {
+        "from": str(sourceName),
+        "to": dep,
+        "constraint": constraint,
+        "status": status,
+        "installed": installed,
+        "installed_version": installedVersion,
+        "repo_version": repoVersion
+    }
+}
+
+fn graphData(repoDir) {
+    make repo = loadRepo(repoDir)
+    make reg = loadRegistry(packagesDir())
+    make installedMap = reg["packages"]
+    make repoByName = json.parse("{}")
+    make nodes = []
+    for p in repo["packages"] {
+        make nm = str(p["name"])
+        repoByName[nm] = p
+        make inst = installedMap[nm]
+        make installed = false
+        make installedVersion = ""
+        make updateAvailable = false
+        if inst != nil {
+            installed = true
+            installedVersion = str(inst["version"])
+            if compareVersions(str(p["version"]), installedVersion) > 0 {
+                updateAvailable = true
+            }
+        }
+        nodes.push({
+            "name": nm,
+            "import": str(p["import"]),
+            "version": str(p["version"]),
+            "installed": installed,
+            "installed_version": installedVersion,
+            "update_available": updateAvailable,
+            "in_repo": true
+        })
+    }
+    for n in keys(installedMap) {
+        make nm = str(n)
+        if repoByName[nm] == nil {
+            make entry = installedMap[n]
+            nodes.push({
+                "name": nm,
+                "import": textField(entry, "import"),
+                "version": textField(entry, "version"),
+                "installed": true,
+                "installed_version": textField(entry, "version"),
+                "update_available": false,
+                "in_repo": false
+            })
+        }
+    }
+    make edges = []
+    make counts = {"satisfied": 0, "available": 0, "unsatisfied": 0, "incompatible": 0, "missing": 0}
+    for p in repo["packages"] {
+        make sourceName = str(p["name"])
+        make reqs = p["requirements"]
+        if type(reqs) != "ARRAY" {
+            reqs = []
+        }
+        for req in reqs {
+            make edge = graphEdge(sourceName, req, repo["packages"], installedMap)
+            edges.push(edge)
+            make st = str(edge["status"])
+            if counts[st] != nil {
+                counts[st] = counts[st] + 1
+            }
+        }
+    }
+    for n in keys(installedMap) {
+        make nm = str(n)
+        if repoByName[nm] == nil {
+            make entry = installedMap[n]
+            make imp = textField(entry, "import")
+            if len(imp) > 0 {
+                make mfp = fs.join(packagesDir(), imp, "chm.json")
+                if fs.exists(mfp) && !fs.isDir(mfp) {
+                    try {
+                        make mf = json.parse(fs.read(mfp))
+                        if type(mf) == "HASH" {
+                            make reqs = requirementsOf(mf)
+                            for req in reqs {
+                                make edge = graphEdge(nm, req, repo["packages"], installedMap)
+                                edges.push(edge)
+                                make st = str(edge["status"])
+                                if counts[st] != nil {
+                                    counts[st] = counts[st] + 1
+                                }
+                            }
+                        }
+                    } catch (e) {
+                    }
+                }
+            }
+        }
+    }
+    return {
+        "ok": true,
+        "app": "chm-store",
+        "version": APP_VERSION,
+        "repo": repo["repoDir"],
+        "packages_dir": fs.abs(packagesDir()),
+        "total_nodes": len(nodes),
+        "total_edges": len(edges),
+        "counts": counts,
+        "nodes": nodes,
+        "edges": edges,
+        "errors": repo["errors"]
+    }
 }
 
 // ── 版本比较与仓库读取 ─────────────────────────────────────
@@ -2000,6 +2164,40 @@ server.getx("/api/history", fn(ctx) {
             "total": len(entries),
             "entries": entries
         })
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.getx("/api/updates", fn(ctx) {
+    try {
+        make entries = historyEntriesActionNewest(packagesDir(), "update")
+        return apiOk({
+            "ok": true,
+            "app": "chm-store",
+            "version": APP_VERSION,
+            "packages_dir": fs.abs(packagesDir()),
+            "total": len(entries),
+            "entries": entries
+        })
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.postx("/api/graph", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return apiErr(400, "请求体不是合法 JSON")
+    }
+    make repoDir = defaultRepoDir()
+    if body["repo"] != nil {
+        if len(str(body["repo"])) > 0 {
+            repoDir = str(body["repo"])
+        }
+    }
+    try {
+        return apiOk(graphData(repoDir))
     } catch (e) {
         return apiErr(500, str(e))
     }

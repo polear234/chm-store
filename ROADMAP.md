@@ -30,6 +30,13 @@
 - [x] `GET /api/history`、`/api/health` 的 `history_count`、UI“安装历史”卡片与刷新
 - [x] CLI `history` 命令与两种运行模式的 smoke 覆盖
 
+## 已完成（0.5.0）
+
+- [x] 依赖图：`POST /api/graph` 汇总仓库包与已安装包，返回节点、边、状态计数
+- [x] 更新日志：`GET /api/updates` 返回成功更新记录
+- [x] UI“依赖与更新”页：依赖图按包分组、状态徽标、更新日志与刷新分析
+- [x] CBE/解释器 smoke 与 UI 100/100 覆盖
+
 ## 下一步
 
 - [ ] 从 GitHub 仓库/URL 拉取 `.chm` 与仓库索引
@@ -37,4 +44,4 @@
 - [ ] 压缩（deflate）`.chm` 条目支持
 - [ ] 包签名与 SHA256SUMS 校验
 - [ ] 原生窗口壳
-- [ ] UI 细节增强：更新日志、依赖图
+- [ ] UI 细节增强：包内 changelog（需仓库索引字段）与依赖图交互优化

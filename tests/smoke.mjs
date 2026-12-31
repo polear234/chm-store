@@ -257,7 +257,7 @@ async function post(route, payload) {
 try {
   const health = await waitForServer();
   assert(health.ok && health.app === "chm-store", "health check failed: " + JSON.stringify(health));
-  assert(health.version === "0.4.0", "version mismatch: " + health.version);
+  assert(health.version === "0.5.0", "version mismatch: " + health.version);
   assert(path.resolve(health.repo) === path.resolve(repoDir), "health repo mismatch: " + health.repo);
   assert(health.history_count === 0, "fresh packages dir should have no history: " + health.history_count);
 
@@ -265,6 +265,7 @@ try {
   assert(page.includes("<title>Chm Store"), "UI page not served");
   assert(page.includes("LOCAL PACKAGE STORE"), "UI marker missing");
   assert(page.includes("安装历史") && page.includes("historyList"), "UI history card missing");
+  assert(page.includes("依赖与更新") && page.includes("graphList") && page.includes("updatesList"), "UI insights panel missing");
 
   const emptyHistory = await getJson("/api/history");
   assert(emptyHistory.ok && emptyHistory.total === 0 && emptyHistory.entries.length === 0, "fresh history should be empty: " + JSON.stringify(emptyHistory));
@@ -329,6 +330,21 @@ try {
   const noHit = await post("/api/packages", { q: "no-such-package" });
   assert(noHit.total === 0 && noHit.packages.length === 0, "search should be empty");
 
+  // Dependency graph and update log endpoints.
+  const graph0 = await post("/api/graph", {});
+  assert(graph0.ok && graph0.total_nodes === 6 && graph0.total_edges === 4,
+    "initial graph shape mismatch: " + JSON.stringify({ nodes: graph0.total_nodes, edges: graph0.total_edges }));
+  const alphaBeta0 = graph0.edges.find((e) => e.from === "alpha" && e.to === "beta");
+  const epsilonBeta0 = graph0.edges.find((e) => e.from === "epsilon" && e.to === "beta");
+  assert(alphaBeta0 && alphaBeta0.constraint === "*" && alphaBeta0.status === "available" && alphaBeta0.installed === false,
+    "alpha->beta initial edge mismatch: " + JSON.stringify(alphaBeta0));
+  assert(epsilonBeta0 && epsilonBeta0.constraint === ">=9.0.0" && epsilonBeta0.status === "incompatible",
+    "epsilon->beta initial edge mismatch: " + JSON.stringify(epsilonBeta0));
+  assert(graph0.counts.available === 3 && graph0.counts.incompatible === 1 && graph0.counts.satisfied === 0,
+    "initial graph counts mismatch: " + JSON.stringify(graph0.counts));
+  const updates0 = await getJson("/api/updates");
+  assert(updates0.ok && updates0.total === 0 && updates0.entries.length === 0, "fresh update log should be empty: " + JSON.stringify(updates0));
+
   // Install alpha: dependencies must be installed first from the repo.
   const installAlpha = await post("/api/install", { name: "alpha" });
   assert(installAlpha.ok && installAlpha.installed.name === "alpha", "install alpha failed: " + JSON.stringify(installAlpha));
@@ -349,6 +365,14 @@ try {
   assert(Array.isArray(installEntry.dependencies) && installEntry.dependencies.length === 1 && installEntry.dependencies[0] === "beta", "install history dependencies missing: " + JSON.stringify(installEntry));
   assert(typeof installEntry.time === "number" && installEntry.time > 0, "install history time missing: " + JSON.stringify(installEntry));
   assert(fs.existsSync(path.join(packagesDir, ".chm-store-history.json")), "history file not written");
+
+  const graph1 = await post("/api/graph", {});
+  const alphaBeta1 = graph1.edges.find((e) => e.from === "alpha" && e.to === "beta");
+  const epsilonBeta1 = graph1.edges.find((e) => e.from === "epsilon" && e.to === "beta");
+  assert(alphaBeta1 && alphaBeta1.status === "satisfied" && alphaBeta1.installed === true && alphaBeta1.installed_version === "0.2.0",
+    "alpha->beta after install mismatch: " + JSON.stringify(alphaBeta1));
+  assert(epsilonBeta1 && epsilonBeta1.status === "unsatisfied", "epsilon->beta after install mismatch: " + JSON.stringify(epsilonBeta1));
+  assert(graph1.counts.satisfied === 3 && graph1.counts.unsatisfied === 1, "graph counts after install mismatch: " + JSON.stringify(graph1.counts));
 
   const installedList = await getJson("/api/installed");
   assert(installedList.ok && installedList.packages.length === 2, "installed list should have 2 packages");
@@ -377,6 +401,9 @@ try {
   const historyAfterUpdate = await getJson("/api/history");
   assert(historyAfterUpdate.ok && historyAfterUpdate.total === 2, "update should append one history entry: " + JSON.stringify(historyAfterUpdate));
   assert(historyAfterUpdate.entries[0].action === "update" && historyAfterUpdate.entries[0].name === "alpha" && historyAfterUpdate.entries[0].from === "0.1.0" && historyAfterUpdate.entries[0].to === "0.2.0", "update history fields mismatch: " + JSON.stringify(historyAfterUpdate.entries[0]));
+  const updates1 = await getJson("/api/updates");
+  assert(updates1.ok && updates1.total === 1 && updates1.entries[0].name === "alpha" && updates1.entries[0].from === "0.1.0" && updates1.entries[0].to === "0.2.0",
+    "update log after alpha update mismatch: " + JSON.stringify(updates1));
   const registry2 = JSON.parse(fs.readFileSync(path.join(packagesDir, ".chmm-registry.json"), "utf8"));
   assert(registry2.packages.alpha.version === "0.2.0", "alpha registry not updated");
 
@@ -386,6 +413,8 @@ try {
   assert(updateAll.ok && updateAll.updated.length === 0 && updateAll.errors.length === 0, "update all should be clean");
   const historyAfterNoop = await getJson("/api/history");
   assert(historyAfterNoop.total === 2, "skipped updates should not add history: " + historyAfterNoop.total);
+  const updatesNoop = await getJson("/api/updates");
+  assert(updatesNoop.total === 1, "skipped updates should not add update log entries: " + updatesNoop.total);
 
   // Version constraints on real installs: delta's range is satisfied by beta 0.2.0.
   const installDelta = await post("/api/install", { name: "delta" });
@@ -425,6 +454,17 @@ try {
   assert(updateAllConflict.errors.some((e) => /依赖冲突/.test(e.error || "")), "update all errors should mention dependency conflict");
   const historyAfterConflict = await getJson("/api/history");
   assert(historyAfterConflict.total === 4, "failed conflict updates should not add history: " + historyAfterConflict.total);
+  const graphConflict = await post("/api/graph", {});
+  const conflictNode = graphConflict.nodes.find((n) => n.name === "alpha");
+  const conflictEdge = graphConflict.edges.find((e) => e.from === "alpha" && e.to === "beta");
+  assert(conflictNode && conflictNode.installed_version === "0.2.0" && conflictNode.update_available === true,
+    "graph alpha node after repo advance mismatch: " + JSON.stringify(conflictNode));
+  assert(conflictEdge && conflictEdge.constraint === ">=0.3.0" && conflictEdge.status === "unsatisfied",
+    "graph conflict edge mismatch: " + JSON.stringify(conflictEdge));
+  assert(graphConflict.counts.satisfied === 2 && graphConflict.counts.unsatisfied === 2,
+    "graph conflict counts mismatch: " + JSON.stringify(graphConflict.counts));
+  const updatesConflict = await getJson("/api/updates");
+  assert(updatesConflict.total === 1, "failed conflict updates should not add update log entries: " + updatesConflict.total);
 
   // Uninstall alpha by name, then beta by import.
   const removeAlpha = await post("/api/uninstall", { name: "alpha" });
@@ -452,6 +492,13 @@ try {
   assert(fs.existsSync(path.join(packagesDir, "gamma", "index.chpp")), "gamma not extracted");
   const historyAfterDirect = await getJson("/api/history");
   assert(historyAfterDirect.total === 9 && historyAfterDirect.entries[0].action === "install" && historyAfterDirect.entries[0].name === "gamma" && historyAfterDirect.entries[0].source === "file", "direct file install history mismatch: " + JSON.stringify(historyAfterDirect.entries[0]));
+
+  // Installed package no longer in the repo must still appear as an installed-only node.
+  writeIndex([alpha3, beta3, delta, consumer, epsilon]);
+  const graphInstalledOnly = await post("/api/graph", {});
+  const gammaNode = graphInstalledOnly.nodes.find((n) => n.name === "gamma");
+  assert(gammaNode && gammaNode.installed === true && gammaNode.in_repo === false && gammaNode.installed_version === "1.0.0",
+    "installed-only graph node missing: " + JSON.stringify(gammaNode));
 
   // Error paths.
   const missing = await post("/api/install", { name: "nope" });
@@ -492,7 +539,7 @@ try {
   // CLI one-shot commands (separate packages dir, same repo fixtures).
   fs.mkdirSync(cliPackagesDir, { recursive: true });
   const cliVersion = runCli(["--version"]);
-  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.4.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
+  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.5.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
   const cliHelp = runCli(["--help"]);
   assert(cliHelp.status === 0 && (cliHelp.stdout || "").includes("用法:") && (cliHelp.stdout || "").includes("uninstall") && (cliHelp.stdout || "").includes("history"), "CLI --help failed: " + JSON.stringify(cliHelp));
   const cliEmpty = runCli(["--packages", cliPackagesDir, "list"]);
@@ -525,7 +572,7 @@ try {
   const cliBadUpdate = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "update", "not-installed"]);
   assert(cliBadUpdate.status !== 0, "CLI update of missing package should fail: " + JSON.stringify(cliBadUpdate));
 
-  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
+  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/graph/updates/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
   console.log("repo=" + repoDir + " packages=" + packagesDir);
 } catch (err) {
   console.error("FAIL chm-store smoke [" + mode + "]: " + err.message);
