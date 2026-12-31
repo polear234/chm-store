@@ -291,6 +291,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
 .log-row { display: grid; grid-template-columns: 46px 1fr; gap: 9px; align-items: start; font-size: 12px; line-height: 1.5; color: var(--ink-secondary); }
 .log-time { color: var(--ink-muted); font-size: 11px; padding-top: 1px; }
 .log-msg { overflow-wrap: anywhere; }
+.log-msg .update-note { display: block; margin-top: 2px; color: var(--ink-muted); font-size: 11px; line-height: 1.5; }
 .log-row.error .log-msg { color: var(--danger); }
 .log-row.ok .log-msg { color: var(--accent-strong); }
 .facts-list { display: flex; flex-direction: column; gap: 11px; }
@@ -673,7 +674,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
           <div class="help-step">
             <div class="help-step-index">03 · UPDATE</div>
             <h3>更新与卸载</h3>
-            <p>仓库里出现更高版本时，包卡片会显示“可更新”。点“更新”替换安装目录；点“卸载”会删除对应目录并从 .chmm-registry.json 移除登记。左侧“依赖与更新”页会按仓库当前版本和已安装版本画出依赖边与状态，并列出成功的更新日志。</p>
+            <p>仓库里出现更高版本时，包卡片会显示“可更新”。点“更新”替换安装目录；点“卸载”会删除对应目录并从 .chmm-registry.json 移除登记。左侧“依赖与更新”页会按仓库当前版本和已安装版本画出依赖边与状态，并列出成功的更新日志；包清单里的 changelog 会显示在详情和更新日志下方。</p>
           </div>
         </div>
         <div class="footer-note">Chm Store · 由 Chronospp 构建的本地工具</div>
@@ -899,6 +900,13 @@ function renderUpdates() {
     const msg = document.createElement("span");
     msg.className = "log-msg";
     msg.textContent = "更新 " + entry.name + "：v" + entry.from + " → v" + entry.to;
+    const noteLines = Array.isArray(entry.changelog) ? entry.changelog : [];
+    if (noteLines.length) {
+      const note = document.createElement("span");
+      note.className = "update-note";
+      note.textContent = noteLines.join(" · ");
+      msg.appendChild(note);
+    }
     row.append(time, msg);
     list.appendChild(row);
   }
@@ -1124,6 +1132,7 @@ function renderDetail(pkg) {
     ["描述", pkg.description || "（无）"],
     ["作者", pkg.author || "（无）"],
     ["依赖", depItems(pkg).length ? depItems(pkg).join("、") : "无"],
+    ["更新说明", Array.isArray(pkg.changelog) && pkg.changelog.length ? pkg.changelog.join(" · ") : "（无）"],
     ["归档文件", pkg.file || "（无）"],
     ["大小", fmtBytes(pkg.bytes)],
     ["SHA-256", pkg.sha256 || "（无）"]

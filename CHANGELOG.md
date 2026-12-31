@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- 读取 `chm.json` 的可选 `changelog`（字符串或非空字符串数组）：`/api/packages`、扫描仓库、索引仓库与已安装包元数据均带规范化后的 `changelog`；非法格式在校验时报错。
+- `/api/updates` 为每条成功更新记录附带对应更新版本的包内 `changelog`（优先匹配已安装版本，其次匹配仓库同版本条目；找不到匹配版本时不附带说明）。
+- 工作台包详情新增“更新说明”，更新日志条目下方显示对应版本的 changelog 文本。
+- smoke 测试新增扫描/索引 changelog、更新日志 changelog 版本匹配（仓库继续前进后仍保留已更新版本的说明）断言；CBE 与解释器两种模式通过；UI 体检 100/100。
+- 版本号提升到 `0.6.0`；README、ROADMAP 与根文档同步。
+
 ## 0.5.0
 
 - 新增依赖图：`POST /api/graph` 汇总当前仓库包与已安装包，返回节点、依赖边和状态计数；边状态按已安装目标版本或仓库版本对约束求值，分为 `satisfied` / `available` / `unsatisfied` / `incompatible` / `missing`，已安装但不在仓库中的包作为 `in_repo: false` 节点出现。

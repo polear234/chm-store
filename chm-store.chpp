@@ -23,7 +23,7 @@ import "os"
 import "crypto"
 import "ffi"
 
-const APP_VERSION = "0.5.0"
+const APP_VERSION = "0.6.0"
 const DEFAULT_PORT = 8790
 const MAX_ARCHIVE_BYTES = 67108864
 const MAX_HISTORY_ENTRIES = 100
@@ -400,6 +400,37 @@ fn stringList(value, field) {
     throw "chm.json " + field + " must be a string or an array of strings"
 }
 
+fn textList(value, field) {
+    if value == nil {
+        return []
+    }
+    if type(value) == "STRING" {
+        if len(str(value)) == 0 {
+            return []
+        }
+        return [str(value)]
+    }
+    if type(value) == "ARRAY" {
+        make out = []
+        for item in value {
+            if type(item) != "STRING" || len(str(item)) == 0 {
+                throw "chm.json " + field + " contains an empty or non-string entry"
+            }
+            out.push(str(item))
+        }
+        return out
+    }
+    throw "chm.json " + field + " must be a string or an array of strings"
+}
+
+fn changelogList(value) {
+    try {
+        return textList(value, "changelog")
+    } catch (e) {
+        return []
+    }
+}
+
 fn versionString(value) {
     if value == nil {
         return ""
@@ -609,6 +640,13 @@ fn validateDir(dir) {
         }
     }
 
+    make changelog = []
+    try {
+        changelog = textList(mf["changelog"], "changelog")
+    } catch (e) {
+        errors.push(str(e))
+    }
+
     make files = []
     try {
         walkFiles(dir, "", files, "")
@@ -630,7 +668,8 @@ fn validateDir(dir) {
             "main": mains,
             "requires": reqList,
             "requirements": reqDetails,
-            "descriptions": descs
+            "descriptions": descs,
+            "changelog": changelog
         },
         "files": files
     }
@@ -799,6 +838,12 @@ fn metaFromManifest(mf, arc, file) {
     } catch (e) {
         throw str(e)
     }
+    make changelog = []
+    try {
+        changelog = textList(mf["changelog"], "changelog")
+    } catch (e) {
+        throw str(e)
+    }
     return {
         "name": nm,
         "import": im,
@@ -809,6 +854,7 @@ fn metaFromManifest(mf, arc, file) {
         "requires": reqList,
         "requirements": reqDetails,
         "descriptions": descs,
+        "changelog": changelog,
         "file": str(file),
         "bytes": len(arc["bytes"]),
         "sha256": arc["sha256"]
@@ -1023,6 +1069,43 @@ fn historyEntriesActionNewest(dir, action) {
         i = i - 1
     }
     return out
+}
+
+fn changelogForPackage(destBase, repoPackages, name, version) {
+    make reg = loadRegistry(destBase)
+    make entry = reg["packages"][name]
+    if entry != nil {
+        if textField(entry, "version") == str(version) {
+            make imp = textField(entry, "import")
+            if len(imp) > 0 {
+                make mfp = fs.join(destBase, imp, "chm.json")
+                if fs.exists(mfp) && !fs.isDir(mfp) {
+                    try {
+                        make mf = json.parse(fs.read(mfp))
+                        if type(mf) == "HASH" {
+                            make cl = changelogList(mf["changelog"])
+                            if len(cl) > 0 {
+                                return cl
+                            }
+                        }
+                    } catch (e) {
+                    }
+                }
+            }
+        }
+    }
+    make rp = findRepoPackage(repoPackages, name)
+    if rp != nil {
+        if str(rp["version"]) == str(version) {
+            make cl2 = rp["changelog"]
+            if type(cl2) == "ARRAY" {
+                if len(cl2) > 0 {
+                    return cl2
+                }
+            }
+        }
+    }
+    return []
 }
 
 // ── 依赖图（仓库当前版本 + 已安装包） ──────────────────────
@@ -1376,6 +1459,7 @@ fn normalizeIndexPackage(item, repoDir) {
         "requires": reqList,
         "requirements": reqDetails,
         "descriptions": item["descriptions"],
+        "changelog": changelogList(item["changelog"]),
         "file": file,
         "bytes": item["bytes"],
         "sha256": textField(item, "sha256")
@@ -2071,6 +2155,7 @@ fn packagesData(repoDir, q) {
             "author": str(p["author"]),
             "requires": p["requires"],
             "requirements": p["requirements"],
+            "changelog": p["changelog"],
             "file": str(p["file"]),
             "bytes": p["bytes"],
             "sha256": str(p["sha256"]),
@@ -2139,12 +2224,29 @@ server.getx("/api/installed", fn(ctx) {
         make out = []
         for name in keys(reg["packages"]) {
             make entry = reg["packages"][name]
+            make cl = []
+            make imp = textField(entry, "import")
+            if len(imp) > 0 {
+                make mfp = fs.join(packagesDir(), imp, "chm.json")
+                if fs.exists(mfp) {
+                    if !fs.isDir(mfp) {
+                        try {
+                            make mf = json.parse(fs.read(mfp))
+                            if type(mf) == "HASH" {
+                                cl = changelogList(mf["changelog"])
+                            }
+                        } catch (e) {
+                        }
+                    }
+                }
+            }
             out.push({
                 "name": str(name),
-                "import": textField(entry, "import"),
+                "import": imp,
                 "version": textField(entry, "version"),
                 "source": textField(entry, "source"),
-                "source_type": textField(entry, "source_type")
+                "source_type": textField(entry, "source_type"),
+                "changelog": cl
             })
         }
         return apiOk({"ok": true, "packages": out, "packages_dir": fs.abs(packagesDir())})
@@ -2172,6 +2274,17 @@ server.getx("/api/history", fn(ctx) {
 server.getx("/api/updates", fn(ctx) {
     try {
         make entries = historyEntriesActionNewest(packagesDir(), "update")
+        make repoPackages = []
+        try {
+            make repo = loadRepo(defaultRepoDir())
+            repoPackages = repo["packages"]
+        } catch (e) {
+        }
+        for entry in entries {
+            if type(entry) == "HASH" {
+                entry["changelog"] = changelogForPackage(packagesDir(), repoPackages, str(entry["name"]), str(entry["to"]))
+            }
+        }
         return apiOk({
             "ok": true,
             "app": "chm-store",

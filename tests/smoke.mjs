@@ -96,7 +96,7 @@ function makeZip(files) {
   eocd.writeUInt16LE(0, 20);
   return Buffer.concat([...locals, centralBuf, eocd]);
 }
-function makePackage({ name, importName, version, description = "", requires = [], author = "Chm Store Test", extraFiles = {} }) {
+function makePackage({ name, importName, version, description = "", requires = [], author = "Chm Store Test", extraFiles = {}, changelog = [] }) {
   const versionArr = version.split(".").map(Number);
   const manifest = {
     name,
@@ -107,6 +107,7 @@ function makePackage({ name, importName, version, description = "", requires = [
     main: "index.chpp",
     requires,
     descriptions: ["README.md"],
+    changelog,
   };
   const indexChpp = `// ${name} ${version}\nfn ${importName}_version() {\n    return "${version}"\n}\n`;
   const files = {
@@ -135,6 +136,7 @@ function writeIndex(entries) {
     main: e.manifest.main,
     requires: e.manifest.requires,
     descriptions: e.manifest.descriptions,
+    changelog: e.manifest.changelog,
     file: e.file,
     bytes: e.bytes,
     sha256: e.sha256,
@@ -168,7 +170,7 @@ fs.mkdirSync(packagesDir, { recursive: true });
 
 // Repo fixtures: alpha depends on beta; gamma has a Chinese description.
 // delta/consumer/epsilon exercise version constraints and conflict detection.
-const beta = makePackage({ name: "beta", importName: "beta", version: "0.2.0", description: "Shared helpers for packages." });
+const beta = makePackage({ name: "beta", importName: "beta", version: "0.2.0", description: "Shared helpers for packages.", changelog: ["Beta 0.2.0 共享工具。"] });
 const alpha1 = makePackage({
   name: "alpha",
   importName: "alpha",
@@ -176,6 +178,7 @@ const alpha1 = makePackage({
   description: "First package in the local store.",
   requires: ["beta"],
   extraFiles: { "lib/util.chpp": "fn twice(x) { return x * 2 }\n" },
+  changelog: ["初始版本：搜索与安装。"],
 });
 const gamma = makePackage({
   name: "gamma",
@@ -257,7 +260,7 @@ async function post(route, payload) {
 try {
   const health = await waitForServer();
   assert(health.ok && health.app === "chm-store", "health check failed: " + JSON.stringify(health));
-  assert(health.version === "0.5.0", "version mismatch: " + health.version);
+  assert(health.version === "0.6.0", "version mismatch: " + health.version);
   assert(path.resolve(health.repo) === path.resolve(repoDir), "health repo mismatch: " + health.repo);
   assert(health.history_count === 0, "fresh packages dir should have no history: " + health.history_count);
 
@@ -317,6 +320,7 @@ try {
   const alphaEntry = scanned.packages.find((p) => p.name === "alpha");
   assert(alphaEntry && alphaEntry.requires.length === 1 && alphaEntry.requires[0] === "beta", "alpha requires beta missing");
   assert(alphaEntry.requirements.length === 1 && alphaEntry.requirements[0].constraint === "*", "alpha wildcard requirement missing");
+  assert(Array.isArray(alphaEntry.changelog) && alphaEntry.changelog[0] === "初始版本：搜索与安装。", "scanned changelog missing: " + JSON.stringify(alphaEntry.changelog));
   const deltaEntry = scanned.packages.find((p) => p.name === "delta");
   assert(deltaEntry && deltaEntry.requirements.length === 1 && deltaEntry.requirements[0].name === "beta" &&
     deltaEntry.requirements[0].constraint === ">=0.2.0 <0.4.0", "delta range constraint missing: " + JSON.stringify(deltaEntry));
@@ -376,6 +380,9 @@ try {
 
   const installedList = await getJson("/api/installed");
   assert(installedList.ok && installedList.packages.length === 2, "installed list should have 2 packages");
+  const installedAlpha = installedList.packages.find((p) => p.name === "alpha");
+  assert(installedAlpha && Array.isArray(installedAlpha.changelog) && installedAlpha.changelog[0] === "初始版本：搜索与安装。",
+    "installed changelog missing: " + JSON.stringify(installedAlpha));
 
   // Repo switches to index.json (chm-studio integration) with alpha 0.2.0.
   const alpha2 = makePackage({
@@ -385,6 +392,7 @@ try {
     description: "Second version in the local store.",
     requires: ["beta"],
     extraFiles: { "lib/util.chpp": "fn twice(x) { return x * 2 }\n" },
+    changelog: ["更新到 0.2.0：新增 twice。", "修复依赖解析。"],
   });
   writeIndex([alpha2, beta, gamma, delta, consumer, epsilon]);
   const indexed = await post("/api/packages", { repo: repoDir });
@@ -392,6 +400,8 @@ try {
   const alphaIndexed = indexed.packages.find((p) => p.name === "alpha");
   assert(alphaIndexed && alphaIndexed.installed === true && alphaIndexed.installed_version === "0.1.0", "alpha installed state missing");
   assert(alphaIndexed.update_available === true && alphaIndexed.version === "0.2.0", "alpha update should be available");
+  assert(Array.isArray(alphaIndexed.changelog) && alphaIndexed.changelog.length === 2 && alphaIndexed.changelog[0] === "更新到 0.2.0：新增 twice。",
+    "indexed changelog missing: " + JSON.stringify(alphaIndexed.changelog));
 
   const updated = await post("/api/update", { name: "alpha" });
   assert(updated.ok && updated.updated.length === 1, "update alpha failed: " + JSON.stringify(updated));
@@ -404,6 +414,8 @@ try {
   const updates1 = await getJson("/api/updates");
   assert(updates1.ok && updates1.total === 1 && updates1.entries[0].name === "alpha" && updates1.entries[0].from === "0.1.0" && updates1.entries[0].to === "0.2.0",
     "update log after alpha update mismatch: " + JSON.stringify(updates1));
+  assert(Array.isArray(updates1.entries[0].changelog) && updates1.entries[0].changelog.length === 2 && updates1.entries[0].changelog[1] === "修复依赖解析。",
+    "update log changelog mismatch: " + JSON.stringify(updates1.entries[0]));
   const registry2 = JSON.parse(fs.readFileSync(path.join(packagesDir, ".chmm-registry.json"), "utf8"));
   assert(registry2.packages.alpha.version === "0.2.0", "alpha registry not updated");
 
@@ -431,7 +443,7 @@ try {
   assert(installedAfterConstraints.packages.length === 4, "alpha/beta/delta/consumer should be installed");
 
   // Repository advances beta to 0.3.0. consumer pins beta <=0.2.0, so upgrades that need 0.3.0 must be rejected.
-  const beta3 = makePackage({ name: "beta", importName: "beta", version: "0.3.0", description: "Next beta." });
+  const beta3 = makePackage({ name: "beta", importName: "beta", version: "0.3.0", description: "Next beta.", changelog: ["Beta 0.3.0：下一版。"] });
   const alpha3 = makePackage({
     name: "alpha",
     importName: "alpha",
@@ -439,6 +451,7 @@ try {
     description: "Needs beta 0.3.",
     requires: { beta: ">=0.3.0" },
     extraFiles: { "lib/util.chpp": "fn twice(x) { return x * 2 }\n" },
+    changelog: ["0.3.0 需要 beta 0.3.0。"],
   });
   writeIndex([alpha3, beta3, gamma, delta, consumer, epsilon]);
   const conflictedIndex = await post("/api/packages", { repo: repoDir });
@@ -465,6 +478,8 @@ try {
     "graph conflict counts mismatch: " + JSON.stringify(graphConflict.counts));
   const updatesConflict = await getJson("/api/updates");
   assert(updatesConflict.total === 1, "failed conflict updates should not add update log entries: " + updatesConflict.total);
+  assert(Array.isArray(updatesConflict.entries[0].changelog) && updatesConflict.entries[0].changelog[0] === "更新到 0.2.0：新增 twice。",
+    "update log changelog should follow the installed updated version: " + JSON.stringify(updatesConflict.entries[0]));
 
   // Uninstall alpha by name, then beta by import.
   const removeAlpha = await post("/api/uninstall", { name: "alpha" });
@@ -539,7 +554,7 @@ try {
   // CLI one-shot commands (separate packages dir, same repo fixtures).
   fs.mkdirSync(cliPackagesDir, { recursive: true });
   const cliVersion = runCli(["--version"]);
-  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.5.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
+  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.6.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
   const cliHelp = runCli(["--help"]);
   assert(cliHelp.status === 0 && (cliHelp.stdout || "").includes("用法:") && (cliHelp.stdout || "").includes("uninstall") && (cliHelp.stdout || "").includes("history"), "CLI --help failed: " + JSON.stringify(cliHelp));
   const cliEmpty = runCli(["--packages", cliPackagesDir, "list"]);
@@ -572,7 +587,7 @@ try {
   const cliBadUpdate = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "update", "not-installed"]);
   assert(cliBadUpdate.status !== 0, "CLI update of missing package should fail: " + JSON.stringify(cliBadUpdate));
 
-  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/graph/updates/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
+  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/graph/updates/changelog/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
   console.log("repo=" + repoDir + " packages=" + packagesDir);
 } catch (err) {
   console.error("FAIL chm-store smoke [" + mode + "]: " + err.message);
