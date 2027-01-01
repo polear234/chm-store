@@ -23,7 +23,7 @@ import "os"
 import "crypto"
 import "ffi"
 
-const APP_VERSION = "0.6.0"
+const APP_VERSION = "0.7.0"
 const DEFAULT_PORT = 8790
 const MAX_ARCHIVE_BYTES = 67108864
 const MAX_HISTORY_ENTRIES = 100
@@ -1255,6 +1255,77 @@ fn graphData(repoDir) {
     }
 }
 
+fn graphPathData(repoDir, fromName, toName) {
+    make graph = graphData(repoDir)
+    make edges = graph["edges"]
+    make sourceName = str(fromName)
+    make targetName = str(toName)
+    if sourceName == targetName {
+        return {"ok": true, "from": sourceName, "to": targetName, "found": true, "path": [sourceName], "edges": []}
+    }
+    make queue = [sourceName]
+    make head = 0
+    make parent = json.parse("{}")
+    make parentEdge = json.parse("{}")
+    make visited = json.parse("{}")
+    visited[sourceName] = true
+    make found = false
+    while head < len(queue) {
+        make cur = str(queue[head])
+        head = head + 1
+        if cur == targetName {
+            found = true
+            break
+        }
+        for e in edges {
+            if str(e["from"]) == cur {
+                make nxt = str(e["to"])
+                if visited[nxt] == nil {
+                    visited[nxt] = true
+                    parent[nxt] = cur
+                    parentEdge[nxt] = e
+                    queue.push(nxt)
+                }
+            }
+        }
+    }
+    if !found {
+        return {"ok": true, "from": sourceName, "to": targetName, "found": false, "path": [], "edges": []}
+    }
+    make rev = []
+    make node = targetName
+    make guard = 0
+    while guard < 1000 {
+        rev.push(node)
+        if node == sourceName {
+            break
+        }
+        make p = parent[node]
+        if p == nil {
+            break
+        }
+        node = str(p)
+        guard = guard + 1
+    }
+    make path = []
+    make i = len(rev) - 1
+    while i >= 0 {
+        path.push(rev[i])
+        i = i - 1
+    }
+    make pathEdges = []
+    make j = 1
+    while j < len(path) {
+        make child = str(path[j])
+        make pe = parentEdge[child]
+        if pe != nil {
+            pathEdges.push(pe)
+        }
+        j = j + 1
+    }
+    return {"ok": true, "from": sourceName, "to": targetName, "found": true, "path": path, "edges": pathEdges}
+}
+
 // ── 版本比较与仓库读取 ─────────────────────────────────────
 
 fn versionParts(s) {
@@ -2311,6 +2382,32 @@ server.postx("/api/graph", fn(ctx) {
     }
     try {
         return apiOk(graphData(repoDir))
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.postx("/api/graph/path", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return apiErr(400, "请求体不是合法 JSON")
+    }
+    make repoDir = defaultRepoDir()
+    if body["repo"] != nil {
+        if len(str(body["repo"])) > 0 {
+            repoDir = str(body["repo"])
+        }
+    }
+    make fromName = textField(body, "from")
+    make toName = textField(body, "to")
+    if len(fromName) == 0 {
+        return apiErr(400, "from 不能为空")
+    }
+    if len(toName) == 0 {
+        return apiErr(400, "to 不能为空")
+    }
+    try {
+        return apiOk(graphPathData(repoDir, fromName, toName))
     } catch (e) {
         return apiErr(500, str(e))
     }

@@ -260,7 +260,7 @@ async function post(route, payload) {
 try {
   const health = await waitForServer();
   assert(health.ok && health.app === "chm-store", "health check failed: " + JSON.stringify(health));
-  assert(health.version === "0.6.0", "version mismatch: " + health.version);
+  assert(health.version === "0.7.0", "version mismatch: " + health.version);
   assert(path.resolve(health.repo) === path.resolve(repoDir), "health repo mismatch: " + health.repo);
   assert(health.history_count === 0, "fresh packages dir should have no history: " + health.history_count);
 
@@ -269,6 +269,8 @@ try {
   assert(page.includes("LOCAL PACKAGE STORE"), "UI marker missing");
   assert(page.includes("安装历史") && page.includes("historyList"), "UI history card missing");
   assert(page.includes("依赖与更新") && page.includes("graphList") && page.includes("updatesList"), "UI insights panel missing");
+  assert(page.includes('id="graphFilter"') && page.includes('id="graphStatus"') && page.includes('id="pathFrom"') && page.includes('id="pathTo"') &&
+    page.includes('id="pathBtn"') && page.includes('id="graphPathSummary"'), "UI graph interaction controls missing");
 
   const emptyHistory = await getJson("/api/history");
   assert(emptyHistory.ok && emptyHistory.total === 0 && emptyHistory.entries.length === 0, "fresh history should be empty: " + JSON.stringify(emptyHistory));
@@ -515,6 +517,27 @@ try {
   assert(gammaNode && gammaNode.installed === true && gammaNode.in_repo === false && gammaNode.installed_version === "1.0.0",
     "installed-only graph node missing: " + JSON.stringify(gammaNode));
 
+  // Graph path lookup: multi-hop, no path, same node, and missing parameters.
+  const chainC = makePackage({ name: "chain-c", importName: "chain_c", version: "1.0.0", description: "Chain leaf." });
+  const chainB = makePackage({ name: "chain-b", importName: "chain_b", version: "1.0.0", description: "Chain middle.", requires: ["chain-c"] });
+  const chainA = makePackage({ name: "chain-a", importName: "chain_a", version: "1.0.0", description: "Chain root.", requires: ["chain-b"] });
+  writeIndex([alpha3, beta3, delta, consumer, epsilon, chainA, chainB, chainC]);
+  const pathFound = await post("/api/graph/path", { from: "chain-a", to: "chain-c" });
+  assert(pathFound.ok && pathFound.found === true && pathFound.path.length === 3 && pathFound.path.join(">") === "chain-a>chain-b>chain-c",
+    "multi-hop graph path mismatch: " + JSON.stringify(pathFound));
+  assert(Array.isArray(pathFound.edges) && pathFound.edges.length === 2 && pathFound.edges[0].from === "chain-a" && pathFound.edges[1].to === "chain-c",
+    "graph path edges mismatch: " + JSON.stringify(pathFound.edges));
+  const pathNone = await post("/api/graph/path", { from: "chain-c", to: "chain-a" });
+  assert(pathNone.ok && pathNone.found === false && pathNone.path.length === 0 && pathNone.edges.length === 0,
+    "missing graph path mismatch: " + JSON.stringify(pathNone));
+  const pathSame = await post("/api/graph/path", { from: "chain-a", to: "chain-a" });
+  assert(pathSame.ok && pathSame.found === true && pathSame.path.length === 1 && pathSame.path[0] === "chain-a" && pathSame.edges.length === 0,
+    "same-node graph path mismatch: " + JSON.stringify(pathSame));
+  const pathMissingFrom = await post("/api/graph/path", { to: "chain-c" });
+  assert(pathMissingFrom.ok === false && /from/.test(pathMissingFrom.error || ""), "path without from should fail: " + JSON.stringify(pathMissingFrom));
+  const pathMissingTo = await post("/api/graph/path", { from: "chain-a" });
+  assert(pathMissingTo.ok === false && /to/.test(pathMissingTo.error || ""), "path without to should fail: " + JSON.stringify(pathMissingTo));
+
   // Error paths.
   const missing = await post("/api/install", { name: "nope" });
   assert(missing.ok === false && /仓库中找不到包/.test(missing.error || ""), "unknown package should fail: " + JSON.stringify(missing));
@@ -554,7 +577,7 @@ try {
   // CLI one-shot commands (separate packages dir, same repo fixtures).
   fs.mkdirSync(cliPackagesDir, { recursive: true });
   const cliVersion = runCli(["--version"]);
-  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.6.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
+  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.7.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
   const cliHelp = runCli(["--help"]);
   assert(cliHelp.status === 0 && (cliHelp.stdout || "").includes("用法:") && (cliHelp.stdout || "").includes("uninstall") && (cliHelp.stdout || "").includes("history"), "CLI --help failed: " + JSON.stringify(cliHelp));
   const cliEmpty = runCli(["--packages", cliPackagesDir, "list"]);
@@ -587,7 +610,7 @@ try {
   const cliBadUpdate = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "update", "not-installed"]);
   assert(cliBadUpdate.status !== 0, "CLI update of missing package should fail: " + JSON.stringify(cliBadUpdate));
 
-  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/graph/updates/changelog/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
+  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/graph/graph-path/updates/changelog/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
   console.log("repo=" + repoDir + " packages=" + packagesDir);
 } catch (err) {
   console.error("FAIL chm-store smoke [" + mode + "]: " + err.message);

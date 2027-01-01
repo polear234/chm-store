@@ -310,6 +310,16 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
 .help-step p { font-size: 12px; line-height: 1.7; color: var(--ink-secondary); }
 .insights-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr); gap: 20px; align-items: start; }
 .graph-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.graph-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.graph-toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.graph-toolbar .field { width: auto; min-width: 0; padding: 9px 12px; font-size: 13px; border-radius: 12px; }
+.graph-toolbar select.field option { color: var(--ink-primary); background: var(--surface-sheet); }
+.graph-filter { flex: 1 1 180px; }
+.graph-status { flex: 0 1 170px; }
+.graph-node-select { flex: 1 1 110px; }
+.graph-path-summary { min-height: 18px; margin-bottom: 8px; font-size: 12px; line-height: 1.5; color: var(--accent-strong); }
+.graph-group.is-path-node { border-color: rgba(16,185,129,0.55); box-shadow: 0 0 0 1px rgba(16,185,129,0.16); }
+.graph-edge.is-path { background: rgba(16,185,129,0.10); border-radius: 10px; padding-left: 6px; padding-right: 6px; }
 .graph-list { display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow-y: auto; padding-right: 2px; overscroll-behavior: contain; }
 .graph-group { border: 1px solid var(--border-subtle); border-radius: 16px; padding: 12px 14px; background: rgba(255,255,255,0.28); }
 [data-theme="dark"] .graph-group { background: rgba(255,255,255,0.04); }
@@ -608,7 +618,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
           <div>
             <div class="eyebrow">DEPENDENCIES &amp; UPDATES</div>
             <h2>看清依赖，也看清每次升级。</h2>
-            <p>按当前仓库和已安装包计算依赖边；更新日志来自成功的更新记录。</p>
+            <p>按当前仓库和已安装包计算依赖边；支持筛选与高亮依赖路径，更新日志来自成功的更新记录。</p>
           </div>
           <button class="btn-secondary pressable tap-target" id="insightsRefreshBtn" type="button">刷新分析</button>
         </div>
@@ -629,6 +639,27 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
                 <span class="edge-status incompatible">仓库版本不满足</span>
                 <span class="edge-status missing">缺少依赖</span>
               </div>
+              <div class="graph-toolbar">
+                <div class="graph-toolbar-row">
+                  <input class="field selectable-body graph-filter" id="graphFilter" type="text" spellcheck="false" autocomplete="off" placeholder="筛选包名或依赖名" aria-label="筛选依赖图" />
+                  <select class="field graph-status" id="graphStatus" aria-label="按依赖状态筛选">
+                    <option value="">全部状态</option>
+                    <option value="satisfied">已满足</option>
+                    <option value="available">可安装</option>
+                    <option value="unsatisfied">版本不满足</option>
+                    <option value="incompatible">仓库版本不满足</option>
+                    <option value="missing">缺少依赖</option>
+                  </select>
+                </div>
+                <div class="graph-toolbar-row">
+                  <select class="field graph-node-select" id="pathFrom" aria-label="路径起点"></select>
+                  <span class="graph-arrow">→</span>
+                  <select class="field graph-node-select" id="pathTo" aria-label="路径终点"></select>
+                  <button class="btn-secondary pressable tap-target" id="pathBtn" type="button">高亮路径</button>
+                  <button class="btn-secondary pressable tap-target" id="pathClearBtn" type="button">清除路径</button>
+                </div>
+              </div>
+              <div class="graph-path-summary" id="graphPathSummary" role="status"></div>
               <div class="graph-list scroll-contain" id="graphList">
                 <div class="empty-state">正在计算依赖…</div>
               </div>
@@ -710,6 +741,7 @@ const state = {
   errors: [],
   history: [],
   graph: null,
+  graphPath: null,
   updates: [],
   repo: "",
   packagesDir: "",
@@ -824,12 +856,14 @@ function graphNodeBadge(node) {
   if (node.installed) return `<span class="badge installed">已安装 ${esc(node.installed_version)}</span>`;
   return `<span class="badge free">未安装</span>`;
 }
-function graphEdgeLine(edge) {
+function graphEdgeLine(edge, pathEdges) {
   const cls = edgeStatusClass(edge.status);
   let versionText = "";
   if (edge.installed_version) versionText = "已安装 v" + edge.installed_version;
   else if (edge.repo_version) versionText = "仓库 v" + edge.repo_version;
-  return `<div class="graph-edge"><span class="graph-arrow">→</span><span class="graph-target">${esc(edge.to)}</span><span class="graph-constraint">${esc(edge.constraint || "*")}</span>` +
+  let extraClass = "";
+  if (pathEdges && pathEdges.has(edge.from + "->" + edge.to)) extraClass = " is-path";
+  return `<div class="graph-edge${extraClass}"><span class="graph-arrow">→</span><span class="graph-target">${esc(edge.to)}</span><span class="graph-constraint">${esc(edge.constraint || "*")}</span>` +
     (versionText ? `<span class="graph-constraint">${esc(versionText)}</span>` : "") +
     `<span class="edge-status ${cls}">${esc(edgeStatusLabel(edge.status))}</span></div>`;
 }
@@ -847,6 +881,18 @@ function renderGraph() {
   const counts = graph.counts || {};
   const problems = Number(counts.unsatisfied || 0) + Number(counts.incompatible || 0) + Number(counts.missing || 0);
   $("graphSummary").textContent = nodes.length + " 个包 · " + edges.length + " 条依赖 · " + (problems ? problems + " 个问题" : "全部可满足");
+  const filterEl = $("graphFilter");
+  const statusEl = $("graphStatus");
+  const query = filterEl ? filterEl.value.trim().toLowerCase() : "";
+  const statusFilter = statusEl ? statusEl.value : "";
+  const hasFilter = query.length > 0 || statusFilter.length > 0;
+  const pathNodes = new Set();
+  const pathEdges = new Set();
+  const path = state.graphPath;
+  if (path && path.found && Array.isArray(path.path)) {
+    for (const node of path.path) pathNodes.add(node);
+    for (let i = 0; i < path.path.length - 1; i++) pathEdges.add(path.path[i] + "->" + path.path[i + 1]);
+  }
   const byFrom = new Map();
   for (const edge of edges) {
     if (!byFrom.has(edge.from)) byFrom.set(edge.from, []);
@@ -856,15 +902,55 @@ function renderGraph() {
   const groups = [];
   for (const node of nodes) {
     const nodeEdges = byFrom.get(node.name) || [];
+    const nameHit = query.length > 0 && (node.name.toLowerCase().includes(query) || String(node.import || "").toLowerCase().includes(query));
+    let shownEdges = nodeEdges.filter((edge) => {
+      if (statusFilter && edge.status !== statusFilter) return false;
+      if (!query) return true;
+      return edge.from.toLowerCase().includes(query) || edge.to.toLowerCase().includes(query) || String(edge.constraint || "").toLowerCase().includes(query);
+    });
+    if (nameHit && !statusFilter) shownEdges = nodeEdges;
+    if (hasFilter && !nameHit && shownEdges.length === 0) continue;
+    if (statusFilter && shownEdges.length === 0) continue;
     seen.add(node.name);
-    groups.push(`<div class="graph-group"><div class="graph-group-head"><div><span class="graph-node">${esc(node.name)}</span> <span class="graph-version">v${esc(node.version)}</span></div>${graphNodeBadge(node)}</div>` +
-      (nodeEdges.length ? nodeEdges.map(graphEdgeLine).join("") : '<div class="graph-edge"><span class="graph-constraint">无依赖</span></div>') + "</div>");
+    const nodeClass = pathNodes.has(node.name) ? " is-path-node" : "";
+    let edgesHtml = '<div class="graph-edge"><span class="graph-constraint">无依赖</span></div>';
+    if (shownEdges.length) edgesHtml = shownEdges.map((edge) => graphEdgeLine(edge, pathEdges)).join("");
+    else if (nodeEdges.length > 0) edgesHtml = '<div class="graph-edge"><span class="graph-constraint">没有匹配的依赖</span></div>';
+    groups.push(`<div class="graph-group${nodeClass}"><div class="graph-group-head"><div><span class="graph-node">${esc(node.name)}</span> <span class="graph-version">v${esc(node.version)}</span></div>${graphNodeBadge(node)}</div>${edgesHtml}</div>`);
   }
   for (const [from, nodeEdges] of byFrom.entries()) {
     if (seen.has(from)) continue;
-    groups.push(`<div class="graph-group"><div class="graph-group-head"><div><span class="graph-node">${esc(from)}</span></div></div>${nodeEdges.map(graphEdgeLine).join("")}</div>`);
+    const shownEdges = nodeEdges.filter((edge) => {
+      if (statusFilter && edge.status !== statusFilter) return false;
+      if (!query) return true;
+      return edge.from.toLowerCase().includes(query) || edge.to.toLowerCase().includes(query) || String(edge.constraint || "").toLowerCase().includes(query);
+    });
+    if (hasFilter && shownEdges.length === 0) continue;
+    if (statusFilter && shownEdges.length === 0) continue;
+    groups.push(`<div class="graph-group"><div class="graph-group-head"><div><span class="graph-node">${esc(from)}</span></div></div>${shownEdges.map((edge) => graphEdgeLine(edge, pathEdges)).join("")}</div>`);
   }
-  list.innerHTML = groups.length ? groups.join("") : '<div class="empty-state">仓库里还没有包，先选择仓库并刷新。</div>';
+  list.innerHTML = groups.length ? groups.join("") : '<div class="empty-state">没有符合筛选条件的依赖，或仓库里还没有包。</div>';
+}
+function syncPathSelectors() {
+  const graph = state.graph;
+  const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : [];
+  for (const id of ["pathFrom", "pathTo"]) {
+    const sel = $(id);
+    if (!sel) continue;
+    const prev = sel.value;
+    sel.innerHTML = "";
+    for (const node of nodes) {
+      const opt = document.createElement("option");
+      opt.value = node.name;
+      opt.textContent = node.name + " v" + node.version;
+      sel.appendChild(opt);
+    }
+    let keep = false;
+    for (const node of nodes) {
+      if (node.name === prev) keep = true;
+    }
+    if (keep) sel.value = prev;
+  }
 }
 async function loadGraph() {
   try {
@@ -874,12 +960,41 @@ async function loadGraph() {
       body: JSON.stringify({ repo: $("repoInput").value.trim() })
     });
     state.graph = data;
+    state.graphPath = null;
+    $("graphPathSummary").textContent = "";
+    syncPathSelectors();
     renderGraph();
   } catch (err) {
     state.graph = null;
+    state.graphPath = null;
+    $("graphPathSummary").textContent = "";
+    syncPathSelectors();
     renderGraph();
     $("graphSummary").textContent = "读取失败";
     log("读取依赖图失败：" + err.message, "error");
+  }
+}
+async function highlightPath() {
+  const from = $("pathFrom").value;
+  const to = $("pathTo").value;
+  if (!from || !to) {
+    $("graphPathSummary").textContent = "请选择路径起点和终点。";
+    return;
+  }
+  try {
+    const data = await api("/api/graph/path", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo: $("repoInput").value.trim(), from, to })
+    });
+    state.graphPath = data;
+    if (data.found) $("graphPathSummary").textContent = "路径：" + data.path.join(" → ");
+    else $("graphPathSummary").textContent = "未找到从 " + from + " 到 " + to + " 的依赖路径。";
+    renderGraph();
+  } catch (err) {
+    state.graphPath = null;
+    $("graphPathSummary").textContent = "路径查询失败：" + err.message;
+    renderGraph();
   }
 }
 function renderUpdates() {
@@ -1319,6 +1434,14 @@ function init() {
   $("openRepoBtn").addEventListener("click", () => loadPackages());
   $("historyRefreshBtn").addEventListener("click", () => loadHistory());
   $("insightsRefreshBtn").addEventListener("click", () => { loadGraph(); loadUpdates(); });
+  $("pathBtn").addEventListener("click", highlightPath);
+  $("pathClearBtn").addEventListener("click", () => {
+    state.graphPath = null;
+    $("graphPathSummary").textContent = "";
+    renderGraph();
+  });
+  $("graphFilter").addEventListener("input", renderGraph);
+  $("graphStatus").addEventListener("change", renderGraph);
   $("updateAllBtn").addEventListener("click", updateAll);
   $("detailClose").addEventListener("click", closeDetail);
   $("detailActions").addEventListener("click", (ev) => {
