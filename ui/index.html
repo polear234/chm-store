@@ -317,6 +317,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
 .graph-filter { flex: 1 1 180px; }
 .graph-status { flex: 0 1 170px; }
 .graph-node-select { flex: 1 1 110px; }
+.graph-export-format { flex: 0 1 160px; }
 .graph-path-summary { min-height: 18px; margin-bottom: 8px; font-size: 12px; line-height: 1.5; color: var(--accent-strong); }
 .graph-group.is-path-node { border-color: rgba(16,185,129,0.55); box-shadow: 0 0 0 1px rgba(16,185,129,0.16); }
 .graph-edge.is-path { background: rgba(16,185,129,0.10); border-radius: 10px; padding-left: 6px; padding-right: 6px; }
@@ -618,7 +619,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
           <div>
             <div class="eyebrow">DEPENDENCIES &amp; UPDATES</div>
             <h2>看清依赖，也看清每次升级。</h2>
-            <p>按当前仓库和已安装包计算依赖边；支持筛选与高亮依赖路径，更新日志来自成功的更新记录。</p>
+            <p>按当前仓库和已安装包计算依赖边；支持筛选、高亮依赖路径与导出 Mermaid/DOT/JSON，更新日志来自成功的更新记录。</p>
           </div>
           <button class="btn-secondary pressable tap-target" id="insightsRefreshBtn" type="button">刷新分析</button>
         </div>
@@ -657,6 +658,15 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 1
                   <select class="field graph-node-select" id="pathTo" aria-label="路径终点"></select>
                   <button class="btn-secondary pressable tap-target" id="pathBtn" type="button">高亮路径</button>
                   <button class="btn-secondary pressable tap-target" id="pathClearBtn" type="button">清除路径</button>
+                </div>
+                <div class="graph-toolbar-row">
+                  <select class="field graph-export-format" id="graphExportFormat" aria-label="导出格式">
+                    <option value="mermaid">Mermaid</option>
+                    <option value="dot">Graphviz DOT</option>
+                    <option value="json">JSON</option>
+                  </select>
+                  <button class="btn-secondary pressable tap-target" id="graphCopyBtn" type="button">复制</button>
+                  <button class="btn-secondary pressable tap-target" id="graphDownloadBtn" type="button">下载</button>
                 </div>
               </div>
               <div class="graph-path-summary" id="graphPathSummary" role="status"></div>
@@ -995,6 +1005,67 @@ async function highlightPath() {
     state.graphPath = null;
     $("graphPathSummary").textContent = "路径查询失败：" + err.message;
     renderGraph();
+  }
+}
+async function fetchGraphExport() {
+  return await api("/api/graph/export", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ repo: $("repoInput").value.trim(), format: $("graphExportFormat").value })
+  });
+}
+function copyViaTextarea(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+  document.body.removeChild(ta);
+  return ok;
+}
+async function copyGraphExport() {
+  try {
+    const data = await fetchGraphExport();
+    let copied = false;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(data.content);
+        copied = true;
+      } catch (err) {
+        copied = false;
+      }
+    }
+    if (!copied) copied = copyViaTextarea(data.content);
+    if (copied) toast("已复制 " + data.format.toUpperCase() + " 依赖图");
+    else {
+      log("复制失败：浏览器不允许访问剪贴板", "error");
+      toast("复制失败");
+    }
+  } catch (err) {
+    log("导出依赖图失败：" + err.message, "error");
+    toast("导出失败");
+  }
+}
+async function downloadGraphExport() {
+  try {
+    const data = await fetchGraphExport();
+    const blob = new Blob([data.content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = data.filename || "dependency-graph.txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    toast("已下载 " + a.download);
+  } catch (err) {
+    log("导出依赖图失败：" + err.message, "error");
+    toast("导出失败");
   }
 }
 function renderUpdates() {
@@ -1442,6 +1513,8 @@ function init() {
   });
   $("graphFilter").addEventListener("input", renderGraph);
   $("graphStatus").addEventListener("change", renderGraph);
+  $("graphCopyBtn").addEventListener("click", copyGraphExport);
+  $("graphDownloadBtn").addEventListener("click", downloadGraphExport);
   $("updateAllBtn").addEventListener("click", updateAll);
   $("detailClose").addEventListener("click", closeDetail);
   $("detailActions").addEventListener("click", (ev) => {

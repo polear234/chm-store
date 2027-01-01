@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- 新增 `POST /api/graph/export`：把依赖图导出为 Mermaid（`flowchart LR`）、Graphviz DOT（`digraph chronospp`）或 JSON；返回 `format`、`filename`、`content`、`nodes`、`edges`，`format` 省略时默认 `json`，非法格式返回 400。
+- 导出内容包含节点版本、边约束与状态标签；DOT 对名称/约束做转义；Mermaid 对缺失依赖补占位节点并转义特殊字符。
+- 工作台“依赖与更新”页新增导出格式选择、“复制”和“下载”按钮；复制优先使用 Clipboard API 并带 `execCommand` 回退，下载保存为 `dependency-graph.mmd` / `.dot` / `.json`。
+- smoke 测试新增 JSON/DOT/Mermaid 导出、默认格式与非法格式断言，以及 UI 导出控件静态断言；CBE 与解释器两种模式通过；UI 体检 100/100。
+- 版本号提升到 `0.8.0`；README、ROADMAP 与根文档同步。
+
 ## 0.7.0
 
 - 新增 `POST /api/graph/path`：按当前依赖图做广度优先查找，返回 `found`、最短路径 `path` 与路径上的边；支持多跳、同节点、无路径与缺少参数校验。

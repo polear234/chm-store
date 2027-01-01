@@ -2,7 +2,7 @@
 
 用 Chronospp 编写的本地 `.chm` 包商店：读取本地仓库里的包，浏览、搜索，并把包装到本机 Chronospp 的包目录。全部逻辑在本机完成，不依赖云端。
 
-## 当前功能（0.7.0）
+## 当前功能（0.8.0）
 
 - **浏览**：优先读取仓库里的 `index.json`（chm-studio 的 `POST /api/index` 生成）；没有索引时直接扫描目录下的 `.chm`，无法读取的包记录在 `errors`，不影响其它包。
 - **搜索**：按包名、导入名、描述、作者做不区分大小写的子串过滤。
@@ -12,7 +12,7 @@
 - **更新**：按点分版本号比较，只升级仓库里版本更高的包；支持更新单个包和更新全部已安装包；已是最新版本会列入 `skipped`。
 - **卸载**：按包名或导入名卸载，删除安装目录并从 `.chmm-registry.json` 移除登记；也能发现旧版 chpp/chmm 直接放进包目录、没有登记项的包。
 - **操作历史**：每次成功的安装（含依赖列表与来源）、更新（from → to）和卸载都会追加到 `~/.chronos/packages/.chm-store-history.json`，最多保留 100 条；`GET /api/history` 与右侧“安装历史”卡片按最新在前展示，重启后仍可查看。失败或跳过的操作不记录，历史文件损坏时按空历史处理，写入历史失败不会影响已经成功的安装/卸载。
-- **依赖图与更新日志**：`POST /api/graph` 按当前仓库版本与已安装版本计算每个包的依赖边，状态分为已满足、可安装、版本不满足、仓库版本不满足、缺少依赖；`POST /api/graph/path` 查找两个包之间的依赖路径；`GET /api/updates` 返回成功的更新记录，并附带对应更新版本的包内 `changelog`。工作台“依赖与更新”页支持按包名/依赖名筛选、按状态筛选、选择起点/终点高亮依赖路径，并显示更新日志与更新说明；包详情也显示“更新说明”。
+- **依赖图与更新日志**：`POST /api/graph` 按当前仓库版本与已安装版本计算每个包的依赖边，状态分为已满足、可安装、版本不满足、仓库版本不满足、缺少依赖；`POST /api/graph/path` 查找两个包之间的依赖路径；`POST /api/graph/export` 把依赖图导出为 Mermaid、Graphviz DOT 或 JSON；`GET /api/updates` 返回成功的更新记录，并附带对应更新版本的包内 `changelog`。工作台“依赖与更新”页支持按包名/依赖名筛选、按状态筛选、选择起点/终点高亮依赖路径、复制或下载导出内容，并显示更新日志与更新说明；包详情也显示“更新说明”。
 - **本地文件安装**：`POST /api/install` 传 `file` 可以直接安装仓库外的 `.chm`。
 - **本地工作台 UI**：App Craft Pro V3.0 风格，日光/暗夜双模式、液态玻璃、0.20s 原位缩放详情、安装飞珠、星花完成礼、棱镜开屏与响应式布局。
 - **与 chmm 兼容**：安装目录和登记文件沿用 chmm 约定：`~/.chronos/packages/<import>` 与 `~/.chronos/packages/.chmm-registry.json`；可用 `CHMM_PACKAGES_DIR` 覆盖。
@@ -105,6 +105,7 @@ CHM_STORE_ARGS="--packages path/to/packages list" chpp run chm-store.chpp
 | GET | `/api/updates` | — | 列出成功的更新记录（最新在前），每条附带对应版本的 `changelog` |
 | POST | `/api/graph` | `{"repo":"..."}`（可省略） | 计算当前仓库与已安装包的依赖图，返回节点、边、状态计数 |
 | POST | `/api/graph/path` | `{"repo":"...","from":"...","to":"..."}` | 查找两个包之间的依赖路径；返回 `found`、`path` 与路径上的边 |
+| POST | `/api/graph/export` | `{"repo":"...","format":"mermaid|dot|json"}`（`format` 默认 `json`） | 导出依赖图文本，返回 `format`、`filename`、`content`、`nodes`、`edges` |
 | POST | `/api/constraints/check` | `{"version":"1.2.3","constraint":">=1.0.0 <2.0.0"}` | 检查版本是否满足约束（与安装器同一套规则），返回 `satisfies` |
 | POST | `/api/install` | `{"name":"包名","repo":"..."}` 或 `{"file":"路径.chm"}` | 安装仓库里的包或本地 `.chm` |
 | POST | `/api/update` | `{"name":"包名"}`（省略则更新全部） | 升级有更高版本的已安装包 |
@@ -122,7 +123,7 @@ node tests/smoke.mjs
 CHM_STORE_MODE=interpreter node tests/smoke.mjs
 ```
 
-测试会在临时目录里生成真实 ZIP store 格式的 `.chm`（alpha 依赖 beta，delta/consumer/epsilon 带版本约束，另有一个损坏文件），然后验证：健康检查、UI 静态页与依赖图交互控件、约束矩阵（与 chmm 的 `TestVersionSatisfies` 对齐）、扫描仓库、索引仓库、搜索（英文/中文）、包内 changelog（扫描/索引/安装后版本匹配）、依赖图（初始/安装后/冲突仓库/已安装但不在仓库的节点）、依赖路径（多跳、无路径、同节点、缺少参数）、更新日志（更新/跳过/冲突与 changelog 展示）、安装及依赖约束、依赖版本不满足、已安装包冲突（阻止 beta/alpha 升级）、更新单个、更新全部、按包名/导入名卸载、本地文件安装、操作历史（安装/更新/跳过/失败/卸载/本地文件、100 条上限、损坏文件回退）、错误路径，以及 CLI 的 `--version` / `--help` / `list` / `search` / `install` / `update` / `uninstall` / `history`（含本地文件安装与错误退出）。
+测试会在临时目录里生成真实 ZIP store 格式的 `.chm`（alpha 依赖 beta，delta/consumer/epsilon 带版本约束，另有一个损坏文件），然后验证：健康检查、UI 静态页与依赖图交互/导出控件、约束矩阵（与 chmm 的 `TestVersionSatisfies` 对齐）、扫描仓库、索引仓库、搜索（英文/中文）、包内 changelog（扫描/索引/安装后版本匹配）、依赖图（初始/安装后/冲突仓库/已安装但不在仓库的节点）、依赖路径（多跳、无路径、同节点、缺少参数）、依赖图导出（JSON/DOT/Mermaid、默认 JSON、非法格式拒绝）、更新日志（更新/跳过/冲突与 changelog 展示）、安装及依赖约束、依赖版本不满足、已安装包冲突（阻止 beta/alpha 升级）、更新单个、更新全部、按包名/导入名卸载、本地文件安装、操作历史（安装/更新/跳过/失败/卸载/本地文件、100 条上限、损坏文件回退）、错误路径，以及 CLI 的 `--version` / `--help` / `list` / `search` / `install` / `update` / `uninstall` / `history`（含本地文件安装与错误退出）。
 
 UI 体检：
 
@@ -145,6 +146,7 @@ node "$HOME/.dsh/skills/app-craft-pro/scripts/audit.mjs" ui/index.html
 - 依赖图按仓库当前版本与已安装版本计算，状态针对“目标依赖是否被已安装版本满足”；不表示源包本身已安装或可更新（节点徽标单独显示）；已安装但不在仓库中的包也会作为 `in_repo: false` 节点出现。
 - 依赖路径使用当前依赖图的边做广度优先查找（最短边数路径）；同一起点终点返回只含该节点的路径；找不到路径返回 `found: false` 与空 `path`/`edges`。
 - 依赖图的筛选与路径高亮在前端基于 `/api/graph` 与 `/api/graph/path` 的结果完成，不改变仓库或安装状态。
+- 依赖图导出为文本格式：JSON 与 `/api/graph` 同结构；DOT 带节点版本与边约束/状态标签；Mermaid 使用 `flowchart LR`，缺失依赖会补占位节点。导出不改变仓库或安装状态；复制依赖浏览器剪贴板权限，下载由浏览器保存为 `dependency-graph.*`。
 - 更新日志列表来自操作历史里的成功 `update` 记录；每条记录附带更新版本的 `changelog`（优先读取已安装且版本匹配的清单，其次读取仓库中同版本的条目，找不到匹配版本时不显示说明）。`changelog` 来自 chm-studio 校验并写入仓库索引的 `chm.json` 可选字段。
 - CBE 当前对 `try` 块内的 `continue`/`break` 处理有问题，本应用已避开这种写法。
 - CLI 已有参数入口，但尚未提供原生窗口壳；`--repo` / `--packages` 只作用于本次 CLI 调用，启动服务时仍通过环境变量配置。

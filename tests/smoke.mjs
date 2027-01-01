@@ -260,7 +260,7 @@ async function post(route, payload) {
 try {
   const health = await waitForServer();
   assert(health.ok && health.app === "chm-store", "health check failed: " + JSON.stringify(health));
-  assert(health.version === "0.7.0", "version mismatch: " + health.version);
+  assert(health.version === "0.8.0", "version mismatch: " + health.version);
   assert(path.resolve(health.repo) === path.resolve(repoDir), "health repo mismatch: " + health.repo);
   assert(health.history_count === 0, "fresh packages dir should have no history: " + health.history_count);
 
@@ -271,6 +271,8 @@ try {
   assert(page.includes("依赖与更新") && page.includes("graphList") && page.includes("updatesList"), "UI insights panel missing");
   assert(page.includes('id="graphFilter"') && page.includes('id="graphStatus"') && page.includes('id="pathFrom"') && page.includes('id="pathTo"') &&
     page.includes('id="pathBtn"') && page.includes('id="graphPathSummary"'), "UI graph interaction controls missing");
+  assert(page.includes('id="graphExportFormat"') && page.includes('id="graphCopyBtn"') && page.includes('id="graphDownloadBtn"'),
+    "UI graph export controls missing");
 
   const emptyHistory = await getJson("/api/history");
   assert(emptyHistory.ok && emptyHistory.total === 0 && emptyHistory.entries.length === 0, "fresh history should be empty: " + JSON.stringify(emptyHistory));
@@ -538,6 +540,34 @@ try {
   const pathMissingTo = await post("/api/graph/path", { from: "chain-a" });
   assert(pathMissingTo.ok === false && /to/.test(pathMissingTo.error || ""), "path without to should fail: " + JSON.stringify(pathMissingTo));
 
+  // Dependency graph export: JSON, DOT, Mermaid, default and invalid format.
+  const graphBeforeExport = await post("/api/graph", {});
+  const exportJson = await post("/api/graph/export", { format: "json" });
+  assert(exportJson.ok && exportJson.format === "json" && exportJson.filename === "dependency-graph.json",
+    "graph JSON export metadata mismatch: " + JSON.stringify(exportJson));
+  const exportedGraph = JSON.parse(exportJson.content);
+  assert(exportedGraph.total_nodes === graphBeforeExport.total_nodes && exportedGraph.total_edges === graphBeforeExport.total_edges &&
+    exportedGraph.nodes.length === graphBeforeExport.nodes.length && exportedGraph.edges.length === graphBeforeExport.edges.length,
+    "graph JSON export content mismatch");
+  const exportDefault = await post("/api/graph/export", {});
+  assert(exportDefault.ok && exportDefault.format === "json" && exportDefault.filename === "dependency-graph.json",
+    "graph export should default to JSON: " + JSON.stringify(exportDefault));
+  const exportDot = await post("/api/graph/export", { format: "dot" });
+  assert(exportDot.ok && exportDot.format === "dot" && exportDot.filename === "dependency-graph.dot" &&
+    exportDot.content.startsWith("digraph chronospp {") && exportDot.content.includes("rankdir=LR;") &&
+    exportDot.content.includes('"chain-a" [label="chain-a v1.0.0"];') &&
+    exportDot.content.includes('"chain-a" -> "chain-b" [label="* · 可安装"];') &&
+    exportDot.content.trim().endsWith("}"),
+    "graph DOT export mismatch: " + JSON.stringify(exportDot));
+  const exportMermaid = await post("/api/graph/export", { format: "mermaid" });
+  assert(exportMermaid.ok && exportMermaid.format === "mermaid" && exportMermaid.filename === "dependency-graph.mmd" &&
+    exportMermaid.content.startsWith("flowchart LR") && exportMermaid.content.includes('"chain-a v1.0.0"') &&
+    exportMermaid.content.includes('"chain-b v1.0.0"') && exportMermaid.content.includes("-->|* · 可安装|"),
+    "graph Mermaid export mismatch: " + JSON.stringify(exportMermaid));
+  const exportInvalid = await post("/api/graph/export", { format: "xml" });
+  assert(exportInvalid.ok === false && /format/.test(exportInvalid.error || ""),
+    "unsupported graph export format should fail: " + JSON.stringify(exportInvalid));
+
   // Error paths.
   const missing = await post("/api/install", { name: "nope" });
   assert(missing.ok === false && /仓库中找不到包/.test(missing.error || ""), "unknown package should fail: " + JSON.stringify(missing));
@@ -577,7 +607,7 @@ try {
   // CLI one-shot commands (separate packages dir, same repo fixtures).
   fs.mkdirSync(cliPackagesDir, { recursive: true });
   const cliVersion = runCli(["--version"]);
-  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.7.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
+  assert(cliVersion.status === 0 && (cliVersion.stdout || "").includes("chm-store 0.8.0"), "CLI --version failed: " + JSON.stringify(cliVersion));
   const cliHelp = runCli(["--help"]);
   assert(cliHelp.status === 0 && (cliHelp.stdout || "").includes("用法:") && (cliHelp.stdout || "").includes("uninstall") && (cliHelp.stdout || "").includes("history"), "CLI --help failed: " + JSON.stringify(cliHelp));
   const cliEmpty = runCli(["--packages", cliPackagesDir, "list"]);
@@ -610,7 +640,7 @@ try {
   const cliBadUpdate = runCli(["--repo", repoDir, "--packages", cliPackagesDir, "update", "not-installed"]);
   assert(cliBadUpdate.status !== 0, "CLI update of missing package should fail: " + JSON.stringify(cliBadUpdate));
 
-  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/graph/graph-path/updates/changelog/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
+  console.log(`PASS chm-store smoke [${mode}]: health/ui/constraints/scan/index/search/graph/graph-path/graph-export/updates/changelog/install+deps+constraints/conflicts/update/update-all/uninstall/direct-file/history/errors/cli`);
   console.log("repo=" + repoDir + " packages=" + packagesDir);
 } catch (err) {
   console.error("FAIL chm-store smoke [" + mode + "]: " + err.message);

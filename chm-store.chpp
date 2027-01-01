@@ -23,7 +23,7 @@ import "os"
 import "crypto"
 import "ffi"
 
-const APP_VERSION = "0.7.0"
+const APP_VERSION = "0.8.0"
 const DEFAULT_PORT = 8790
 const MAX_ARCHIVE_BYTES = 67108864
 const MAX_HISTORY_ENTRIES = 100
@@ -1326,6 +1326,126 @@ fn graphPathData(repoDir, fromName, toName) {
     return {"ok": true, "from": sourceName, "to": targetName, "found": true, "path": path, "edges": pathEdges}
 }
 
+fn graphStatusLabel(status) {
+    if status == "satisfied" {
+        return "已满足"
+    }
+    if status == "available" {
+        return "可安装"
+    }
+    if status == "unsatisfied" {
+        return "版本不满足"
+    }
+    if status == "incompatible" {
+        return "仓库版本不满足"
+    }
+    if status == "missing" {
+        return "缺少依赖"
+    }
+    return "未知状态"
+}
+
+fn dotEscape(s) {
+    make t = str(s)
+    t = t.split("\\").join("\\\\")
+    t = t.split("\"").join("\\\"")
+    t = t.split("\n").join(" ")
+    return t
+}
+
+fn mermaidEscape(s) {
+    make t = str(s)
+    t = t.split("\"").join("&quot;")
+    t = t.split("|").join("&#124;")
+    t = t.split("\n").join(" ")
+    return t
+}
+
+fn graphExportData(repoDir, format) {
+    make fmt = str(format).lower()
+    if len(fmt) == 0 {
+        fmt = "json"
+    }
+    if fmt != "json" && fmt != "dot" && fmt != "mermaid" {
+        throw "format 仅支持 json、dot 或 mermaid"
+    }
+    make graph = graphData(repoDir)
+    make nodes = graph["nodes"]
+    make edges = graph["edges"]
+    if fmt == "json" {
+        return {
+            "ok": true,
+            "format": "json",
+            "filename": "dependency-graph.json",
+            "content": json.stringify(graph),
+            "nodes": len(nodes),
+            "edges": len(edges)
+        }
+    }
+    if fmt == "dot" {
+        make lines = ["digraph chronospp {", "  rankdir=LR;"]
+        for n in nodes {
+            make nm = dotEscape(str(n["name"]))
+            lines.push("  \"" + nm + "\" [label=\"" + nm + " v" + dotEscape(str(n["version"])) + "\"];")
+        }
+        for e in edges {
+            make sourceLabel = dotEscape(str(e["from"]))
+            make targetLabel = dotEscape(str(e["to"]))
+            make constraintLabel = dotEscape(str(e["constraint"]))
+            make statusLabel = dotEscape(graphStatusLabel(str(e["status"])))
+            lines.push("  \"" + sourceLabel + "\" -> \"" + targetLabel + "\" [label=\"" + constraintLabel + " · " + statusLabel + "\"];")
+        }
+        lines.push("}")
+        return {
+            "ok": true,
+            "format": "dot",
+            "filename": "dependency-graph.dot",
+            "content": lines.join("\n") + "\n",
+            "nodes": len(nodes),
+            "edges": len(edges)
+        }
+    }
+    make ids = json.parse("{}")
+    make lines = ["flowchart LR"]
+    make idx = 0
+    for n in nodes {
+        make nm = str(n["name"])
+        make id = "n" + str(idx)
+        ids[nm] = id
+        lines.push("  " + id + "[\"" + mermaidEscape(nm + " v" + str(n["version"])) + "\"]")
+        idx = idx + 1
+    }
+    for e in edges {
+        make sourceName = str(e["from"])
+        make targetName = str(e["to"])
+        make sourceId = ids[sourceName]
+        if sourceId == nil {
+            sourceId = "n" + str(idx)
+            ids[sourceName] = sourceId
+            lines.push("  " + sourceId + "[\"" + mermaidEscape(sourceName) + "\"]")
+            idx = idx + 1
+        }
+        make targetId = ids[targetName]
+        if targetId == nil {
+            targetId = "n" + str(idx)
+            ids[targetName] = targetId
+            lines.push("  " + targetId + "[\"" + mermaidEscape(targetName + "（缺失）") + "\"]")
+            idx = idx + 1
+        }
+        make constraintLabel = mermaidEscape(str(e["constraint"]))
+        make statusLabel = mermaidEscape(graphStatusLabel(str(e["status"])))
+        lines.push("  " + sourceId + " -->|" + constraintLabel + " · " + statusLabel + "| " + targetId)
+    }
+    return {
+        "ok": true,
+        "format": "mermaid",
+        "filename": "dependency-graph.mmd",
+        "content": lines.join("\n") + "\n",
+        "nodes": len(nodes),
+        "edges": len(edges)
+    }
+}
+
 // ── 版本比较与仓库读取 ─────────────────────────────────────
 
 fn versionParts(s) {
@@ -2408,6 +2528,31 @@ server.postx("/api/graph/path", fn(ctx) {
     }
     try {
         return apiOk(graphPathData(repoDir, fromName, toName))
+    } catch (e) {
+        return apiErr(500, str(e))
+    }
+})
+
+server.postx("/api/graph/export", fn(ctx) {
+    make body = parseBody(ctx)
+    if body == nil {
+        return apiErr(400, "请求体不是合法 JSON")
+    }
+    make repoDir = defaultRepoDir()
+    if body["repo"] != nil {
+        if len(str(body["repo"])) > 0 {
+            repoDir = str(body["repo"])
+        }
+    }
+    make fmt = textField(body, "format").lower()
+    if len(fmt) == 0 {
+        fmt = "json"
+    }
+    if fmt != "json" && fmt != "dot" && fmt != "mermaid" {
+        return apiErr(400, "format 仅支持 json、dot 或 mermaid")
+    }
+    try {
+        return apiOk(graphExportData(repoDir, fmt))
     } catch (e) {
         return apiErr(500, str(e))
     }

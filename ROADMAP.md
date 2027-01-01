@@ -49,6 +49,12 @@
 - [x] 依赖图筛选（包名/依赖名/状态）与路径高亮交互
 - [x] CBE/解释器 smoke 与 UI 100/100 覆盖
 
+## 已完成（0.8.0）
+
+- [x] `POST /api/graph/export` 依赖图导出（Mermaid / Graphviz DOT / JSON，默认 JSON，非法格式校验）
+- [x] UI 导出格式选择、复制与下载按钮（Clipboard API + 回退）
+- [x] CBE/解释器 smoke 与 UI 100/100 覆盖
+
 ## 下一步
 
 - [ ] 从 GitHub 仓库/URL 拉取 `.chm` 与仓库索引
@@ -56,4 +62,4 @@
 - [ ] 压缩（deflate）`.chm` 条目支持
 - [ ] 包签名与 SHA256SUMS 校验
 - [ ] 原生窗口壳
-- [ ] UI 细节增强：依赖图导出/复制为文本或 SVG
+- [ ] UI 细节增强：依赖图 SVG 导出（当前已支持文本格式）
